@@ -505,6 +505,21 @@ export async function creerEtiquettesLot(elements: ElementLotEtiquette[]): Promi
   return Promise.all(
     elements.map(async (el): Promise<ResultatLotEtiquette> => {
       try {
+        // Cf. retour utilisateur du 2026-12-02 (117 commandes avec 2 étiquettes ou plus, lots du
+        // 28/09 et du 19/10 refaits en entier) : jamais de deuxième étiquette en lot pour une
+        // commande qui en a déjà une valide (La Poste non annulée ou Sendcloud non annulée). Pour
+        // en refaire une exprès, passer par la commande seule.
+        const [dejaLaPoste, dejaSendcloud] = await Promise.all([
+          chargerExpeditionLaPostePourCommande(el.params.commandeShopifyId),
+          chargerExpeditionSendcloudPourCommande(el.params.commandeShopifyId),
+        ]);
+        const sendcloudValide = dejaSendcloud && !/cancel/i.test(dejaSendcloud.statutSuivi ?? '') ? dejaSendcloud : null;
+        if (dejaLaPoste || sendcloudValide) {
+          const quand = dejaLaPoste
+            ? `La Poste n° ${dejaLaPoste.laposteItemId} du ${new Date(dejaLaPoste.creeLe).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })}`
+            : `Sendcloud du ${new Date(sendcloudValide!.majLe).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })}`;
+          return { cle: el.cle, ok: false, message: `Étiquette déjà créée (${quand}) — pas de doublon` };
+        }
         if (el.methode === 'laposte') {
           const expedition = await creerEtiquetteLaPoste(el.params);
           return { cle: el.cle, ok: true, visualOutputBase64: expedition.visualOutputBase64, fulfillmentShopifyId: expedition.fulfillmentShopifyId };

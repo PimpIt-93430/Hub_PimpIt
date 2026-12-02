@@ -424,6 +424,11 @@ export interface LigneCommande {
    * lib/classification-produits.ts) pour choisir lettre vs colis. null si ligne sans produit associé
    * (article personnalisé supprimé, etc.). */
   productId: number | null;
+  /** Champs saisis par le client sur la fiche produit (propriétés de ligne Shopify, ex. « Lettres :
+   * ABC123 » sur les clogs Gang, cf. 2026-12-02). Les propriétés commençant par « _ » sont
+   * techniques (lien lettre → paire) et ne sont pas gardées. Absent sur les commandes mises en
+   * cache avant cet ajout. */
+  proprietes?: { nom: string; valeur: string }[];
 }
 
 export interface AdresseLivraison {
@@ -569,6 +574,9 @@ function mapperCommandeShopify(o: Record<string, any>): CommandeShopifyAvecMaj {
       sku: li.sku || null,
       quantite: li.quantity,
       productId: li.product_id ?? null,
+      proprietes: ((li.properties ?? []) as Array<{ name?: string; value?: unknown }>)
+        .filter((p) => p.name && !p.name.startsWith('_') && p.value != null && String(p.value).trim() !== '')
+        .map((p) => ({ nom: String(p.name), valeur: String(p.value) })),
     })),
     fulfillments,
     shopifyUpdatedAt: o.updated_at,

@@ -567,6 +567,11 @@ export function CommandesShopifyClient({
                     <span className="text-slate-700">
                       {l.titre}
                       {l.variante ? ` — ${l.variante}` : ''}
+                      {l.proprietes?.map((p) => (
+                        <span key={p.nom} className="mt-0.5 block font-bold text-pink-600">
+                          {p.nom} : {p.valeur}
+                        </span>
+                      ))}
                     </span>
                     <span className="font-semibold text-slate-500">×{l.quantite}</span>
                   </div>

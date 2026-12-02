@@ -26,6 +26,8 @@ import { creerClientSupabaseServeur } from './supabase/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const MARGE_SECURITE_MS = 60_000;
+/** Attente maximale de la synchro Shopify avant d'afficher l'écran (cf. commandesShopifyEnCache). */
+const DELAI_SYNCHRO_MS = 8_000;
 /** Cf. retour utilisateur du 2026-09-05 (révisé le jour même : 3 mois -> 6 mois pour garder plus de
  * marge de suivi/réimpression) — âge (depuis la création Shopify de la commande) au-delà duquel une
  * commande sort du cache, quel que soit son statut de livraison. */
@@ -101,6 +103,7 @@ function versLigneBrute(c: CommandeShopifyAvecMaj) {
 async function synchroniser(
   supabase: SupabaseClient,
   expeditionsSendcloud: Map<number, ExpeditionSendcloud>,
+  etapes: { livrees: boolean; shopify: boolean },
 ): Promise<void> {
   try {
     const { data: etat } = await supabase.from('hub_commandes_shopify_sync_etat').select('*').single();
@@ -115,37 +118,41 @@ async function synchroniser(
     //
     // Sendcloud est la seule source de vérité pour "livrée" sur ces envois (Shopify ne le sait
     // jamais, cf. statutAffiche() côté client).
-    const idsLivresSendcloud = [...expeditionsSendcloud.entries()]
-      .filter(([, e]) => e.statutSuivi === 'DELIVERED')
-      .map(([id]) => id);
-    if (idsLivresSendcloud.length > 0) {
-      await supabase.from('hub_commandes_shopify_cache').update({ statut_expedition: 'livree' }).in('shopify_id', idsLivresSendcloud);
-    }
+    if (etapes.livrees) {
+      const idsLivresSendcloud = [...expeditionsSendcloud.entries()]
+        .filter(([, e]) => e.statutSuivi === 'DELIVERED')
+        .map(([id]) => id);
+      if (idsLivresSendcloud.length > 0) {
+        await supabase.from('hub_commandes_shopify_cache').update({ statut_expedition: 'livree' }).in('shopify_id', idsLivresSendcloud);
+      }
 
-    // Même principe pour La Poste (API trackedItemStatus, cf. lib/laposte.ts) : Shopify ne saura
-    // jamais qu'une lettre suivie est livrée non plus. Dans son propre try/catch — cette API est
-    // en cours de mise en place côté La Poste (URL pas encore fonctionnelle) et ne doit jamais
-    // bloquer la mise à jour Sendcloud ci-dessus ni la synchro Shopify qui suit. `isFinal` (pas un
-    // code "distribué" précis) est le bon signal : pour une lettre suivie, La Poste ne garantit que
-    // l'événement "mis en distribution", jamais forcément une confirmation de livraison explicite.
-    try {
-      const expeditionsLaPoste = await chargerExpeditionsLaPoste(supabase);
-      const itemIds = [...expeditionsLaPoste.values()].map((e) => e.laposteItemId);
-      const idsLivresLaPoste: number[] = [];
-      for (let i = 0; i < itemIds.length; i += 10) {
-        const statuts = await chargerStatutsSuivi(itemIds.slice(i, i + 10));
-        for (const s of statuts) {
-          if (!s.isFinal) continue;
-          const expedition = [...expeditionsLaPoste.values()].find((e) => e.laposteItemId === s.itemId);
-          if (expedition) idsLivresLaPoste.push(expedition.commandeShopifyId);
+      // Même principe pour La Poste (API trackedItemStatus, cf. lib/laposte.ts) : Shopify ne saura
+      // jamais qu'une lettre suivie est livrée non plus. Dans son propre try/catch — cette API est
+      // en cours de mise en place côté La Poste (URL pas encore fonctionnelle) et ne doit jamais
+      // bloquer la mise à jour Sendcloud ci-dessus ni la synchro Shopify qui suit. `isFinal` (pas un
+      // code "distribué" précis) est le bon signal : pour une lettre suivie, La Poste ne garantit que
+      // l'événement "mis en distribution", jamais forcément une confirmation de livraison explicite.
+      try {
+        const expeditionsLaPoste = await chargerExpeditionsLaPoste(supabase);
+        const itemIds = [...expeditionsLaPoste.values()].map((e) => e.laposteItemId);
+        const idsLivresLaPoste: number[] = [];
+        for (let i = 0; i < itemIds.length; i += 10) {
+          const statuts = await chargerStatutsSuivi(itemIds.slice(i, i + 10));
+          for (const s of statuts) {
+            if (!s.isFinal) continue;
+            const expedition = [...expeditionsLaPoste.values()].find((e) => e.laposteItemId === s.itemId);
+            if (expedition) idsLivresLaPoste.push(expedition.commandeShopifyId);
+          }
         }
+        if (idsLivresLaPoste.length > 0) {
+          await supabase.from('hub_commandes_shopify_cache').update({ statut_expedition: 'livree' }).in('shopify_id', idsLivresLaPoste);
+        }
+      } catch (e) {
+        console.warn('Suivi La Poste indisponible, ignoré pour cette synchro :', e instanceof Error ? e.message : e);
       }
-      if (idsLivresLaPoste.length > 0) {
-        await supabase.from('hub_commandes_shopify_cache').update({ statut_expedition: 'livree' }).in('shopify_id', idsLivresLaPoste);
-      }
-    } catch (e) {
-      console.warn('Suivi La Poste indisponible, ignoré pour cette synchro :', e instanceof Error ? e.message : e);
+
     }
+    if (!etapes.shopify) return;
 
     const commandesAJour: CommandeShopifyAvecMaj[] = etat?.derniere_synchro_le
       ? await listerCommandesMiseAJourDepuis(new Date(new Date(etat.derniere_synchro_le).getTime() - MARGE_SECURITE_MS).toISOString())
@@ -224,7 +231,19 @@ export async function commandesShopifyEnCache(
     const supabaseArrierePlan = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
       global: { headers: { Authorization: `Bearer ${session.access_token}` } },
     });
-    after(() => synchroniser(supabaseArrierePlan, expeditionsSendcloud));
+    // Cf. retour utilisateur du 2026-12-02 (#31365 traitée dans Shopify à 9h27, encore « à créer »
+    // dans le Hub l'après-midi) : la synchro Shopify tournait entièrement APRÈS l'envoi de la page,
+    // donc l'écran montrait toujours l'état de la visite précédente — une commande traitée entre
+    // deux visites n'apparaissait à jour qu'à la visite suivante. La partie Shopify (incrémentale,
+    // en général un seul appel) est maintenant attendue avant d'afficher, plafonnée à
+    // DELAI_SYNCHRO_MS pour ne jamais bloquer l'écran (elle continue alors en fond et sera visible
+    // au prochain affichage). Seules les mises à jour « livrée » Sendcloud/La Poste, lentes,
+    // restent en arrière-plan.
+    await Promise.race([
+      synchroniser(supabaseArrierePlan, expeditionsSendcloud, { livrees: false, shopify: true }),
+      new Promise((r) => setTimeout(r, DELAI_SYNCHRO_MS)),
+    ]);
+    after(() => synchroniser(supabaseArrierePlan, expeditionsSendcloud, { livrees: true, shopify: false }));
   }
 
   // Paginé par blocs de 1000 plutôt qu'un .select('*') seul — PostgREST plafonne sinon
@@ -245,5 +264,27 @@ export async function commandesShopifyEnCache(
     lignes.push(...(data as LigneBrute[]));
     if (!data || data.length < TAILLE_PAGE) break;
   }
-  return lignes.map(versCommandeShopify);
+  const commandes = lignes.map(versCommandeShopify);
+
+  // Cf. retour utilisateur du 2026-12-02 ("il faut surtout pas qu'on voie des étiquettes déjà avec
+  // un numéro de suivi dans pas encore créé") : si l'étiquette a été créée mais que le fulfillment
+  // Shopify a échoué ou n'est pas encore remonté, la commande restait « à créer » et repartait dans
+  // le lot suivant (source des doublons). Toute commande qui a une étiquette valide dans le Hub
+  // (La Poste non annulée, Sendcloud non annulée) est affichée comme expédiée.
+  const aCreer = commandes.filter((c) => c.statutExpedition === 'a_creer' || c.statutExpedition === 'partielle').map((c) => c.id);
+  const avecEtiquette = new Set<number>();
+  for (const [id, e] of expeditionsSendcloud) if (!/cancel/i.test(e.statutSuivi ?? '')) avecEtiquette.add(id);
+  for (let i = 0; i < aCreer.length; i += 200) {
+    const { data } = await supabase
+      .from('expeditions_laposte')
+      .select('commande_shopify_id')
+      .eq('statut', 'cree')
+      .in('commande_shopify_id', aCreer.slice(i, i + 200));
+    for (const l of (data ?? []) as { commande_shopify_id: number }[]) avecEtiquette.add(l.commande_shopify_id);
+  }
+  return commandes.map((c) =>
+    (c.statutExpedition === 'a_creer' || c.statutExpedition === 'partielle') && avecEtiquette.has(c.id)
+      ? { ...c, statutExpedition: 'expediee' as StatutExpeditionCommande }
+      : c,
+  );
 }
