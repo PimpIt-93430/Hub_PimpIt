@@ -11,9 +11,10 @@ import {
   chargerDetailPointRelais,
   chargerPointEtCarrierConnu,
   chargerPointsRelais,
-  creerEtiquette,
-  creerEtiquetteLaPoste,
+  creerEtiquettesLot,
   verifierCommandesEnSuspens,
+  type ElementLotEtiquette,
+  type ResultatLotEtiquette,
 } from './actions';
 import { envoyerCommandesWeb, type CommandeWebAEnvoyer } from './actions-commandes-web';
 import {
@@ -32,6 +33,8 @@ import {
 } from './expedition-commun';
 
 const POIDS_GRAMMES_DEFAUT = Math.round(POIDS_PAR_DEFAUT_KG * 1000);
+/** Nombre d'étiquettes créées en même temps (retour utilisateur du 2026-12-02 : "5 par 5"). */
+const TAILLE_LOT = 5;
 
 type StatutLigne = 'attente' | 'en_cours' | 'succes' | 'echec';
 type Methode = 'laposte' | 'sendcloud';
@@ -240,60 +243,82 @@ export function PanneauImpressionMasse({
 
   const expediteurPret = expediteur && destinataireExploitable(expediteur);
 
+  const versElementLot = (ligne: Ligne, exp: Expediteur): ElementLotEtiquette => {
+    const destinataire = adresseLivraisonVersDestinataire(ligne.commande.adresseLivraison, ligne.commande.email);
+    if (ligne.methode === 'laposte') {
+      return {
+        cle: ligne.commande.id,
+        methode: 'laposte',
+        params: {
+          produit: 'K7',
+          poidsGrammes: ligne.poidsGrammes,
+          expediteur: versAdresseLaPoste(exp),
+          destinataire: versAdresseLaPoste(destinataire),
+          commandeShopifyId: ligne.commande.id,
+          commandeNom: ligne.commande.nom,
+          lignes: ligne.commande.lignes,
+        },
+      };
+    }
+    return {
+      cle: ligne.commande.id,
+      methode: 'sendcloud',
+      params: {
+        shippingOptionCode: ligne.offre!.code,
+        fromAddress: versSendcloudAddress(exp),
+        toAddress: versSendcloudAddress(destinataire),
+        poidsKg: ligne.poidsGrammes / 1000,
+        dimensionsCm: DIMENSIONS_PAR_DEFAUT,
+        totalCommande: { value: Number(ligne.commande.totalPrix) || 1, devise: ligne.commande.devise },
+        commandeShopifyId: ligne.commande.id,
+        commandeNom: ligne.commande.nom,
+        pointRelaisId: ligne.pointRelaisId,
+        lignes: ligne.commande.lignes,
+      },
+    };
+  };
+
+  // Cf. retour utilisateur du 2026-12-02 : "lance les 5 par 5" — chaque lot de TAILLE_LOT commandes
+  // part en un seul appel serveur qui les crée en parallèle (cf. actions.ts creerEtiquettesLot), le
+  // lot suivant attend la fin du précédent. Les échecs reviennent avec leur vrai message.
   const lancer = async () => {
     if (!expediteur) return;
     setEtape('traitement');
-    for (const ligne of eligibles) {
-      setResultats((prev) => new Map(prev).set(ligne.commande.id, { statut: 'en_cours' }));
+    for (let i = 0; i < eligibles.length; i += TAILLE_LOT) {
+      const lot = eligibles.slice(i, i + TAILLE_LOT);
+      setResultats((prev) => {
+        const m = new Map(prev);
+        for (const l of lot) m.set(l.commande.id, { statut: 'en_cours' });
+        return m;
+      });
+      let reponses: ResultatLotEtiquette[];
       try {
-        const destinataire = adresseLivraisonVersDestinataire(ligne.commande.adresseLivraison, ligne.commande.email);
-        let etiquetteUrl: string | null;
-        let fulfillmentShopifyId: string | null;
-        if (ligne.methode === 'laposte') {
-          const expedition = await creerEtiquetteLaPoste({
-            produit: 'K7',
-            poidsGrammes: ligne.poidsGrammes,
-            expediteur: versAdresseLaPoste(expediteur),
-            destinataire: versAdresseLaPoste(destinataire),
-            commandeShopifyId: ligne.commande.id,
-            commandeNom: ligne.commande.nom,
-            lignes: ligne.commande.lignes,
-          });
-          etiquetteUrl = base64VersBlobUrl(expedition.visualOutputBase64, 'application/pdf');
-          fulfillmentShopifyId = expedition.fulfillmentShopifyId;
-        } else {
-          const resultat = await creerEtiquette({
-            shippingOptionCode: ligne.offre!.code,
-            fromAddress: versSendcloudAddress(expediteur),
-            toAddress: versSendcloudAddress(destinataire),
-            poidsKg: ligne.poidsGrammes / 1000,
-            dimensionsCm: DIMENSIONS_PAR_DEFAUT,
-            totalCommande: { value: Number(ligne.commande.totalPrix) || 1, devise: ligne.commande.devise },
-            commandeShopifyId: ligne.commande.id,
-            commandeNom: ligne.commande.nom,
-            pointRelaisId: ligne.pointRelaisId,
-            lignes: ligne.commande.lignes,
-          });
-          etiquetteUrl = resultat.etiquetteUrl;
-          fulfillmentShopifyId = resultat.fulfillmentShopifyId;
-        }
-        // Cf. retour utilisateur du 2026-09-05 (commande #27024) — l'étiquette peut réussir
-        // (facturée) alors que la synchro Shopify échoue silencieusement côté serveur : sans ce
-        // message la commande reste "à créer" sans explication, avec le risque de la recréer par
-        // erreur au prochain passage dans ce panneau.
-        const messageAverti =
-          fulfillmentShopifyId === null
-            ? "⚠ créée et facturée mais synchro Shopify échouée — la commande va rester \"à créer\", ne pas recréer"
-            : undefined;
-        setResultats((prev) => new Map(prev).set(ligne.commande.id, { statut: 'succes', etiquetteUrl, message: messageAverti }));
+        reponses = await creerEtiquettesLot(lot.map((l) => versElementLot(l, expediteur)));
       } catch (e) {
-        setResultats((prev) =>
-          new Map(prev).set(ligne.commande.id, {
-            statut: 'echec',
-            message: e instanceof Error ? e.message : 'Échec.',
-          }),
-        );
+        // Appel serveur lui-même en échec (coupure réseau, délai dépassé…) : on ne sait pas si les
+        // étiquettes de ce lot ont été créées — à vérifier avant de relancer.
+        const message = `Pas de réponse du serveur pour ce lot (${e instanceof Error ? e.message : 'erreur inconnue'}) — vérifie sur Shopify si l'étiquette a été créée avant de relancer`;
+        reponses = lot.map((l) => ({ cle: l.commande.id, ok: false as const, message }));
       }
+      setResultats((prev) => {
+        const m = new Map(prev);
+        for (const r of reponses) {
+          if (!r.ok) {
+            m.set(r.cle, { statut: 'echec', message: r.message });
+            continue;
+          }
+          const etiquetteUrl = r.visualOutputBase64 ? base64VersBlobUrl(r.visualOutputBase64, 'application/pdf') : (r.etiquetteUrl ?? null);
+          // Cf. retour utilisateur du 2026-09-05 (commande #27024) — l'étiquette peut réussir
+          // (facturée) alors que la synchro Shopify échoue : sans ce message la commande reste "à
+          // créer" sans explication, avec le risque de la recréer par erreur.
+          const message =
+            r.fulfillmentShopifyId === null
+              ? "créée et facturée mais synchro Shopify échouée — la commande va rester \"à créer\", ne pas recréer"
+              : undefined;
+          m.set(r.cle, { statut: 'succes', etiquetteUrl, message });
+        }
+        return m;
+      });
     }
     setEtape('termine');
   };
@@ -443,10 +468,8 @@ export function PanneauImpressionMasse({
                   const r = resultats.get(l.commande.id);
                   const prix = prixLigne(l);
                   return (
-                    <div
-                      key={l.commande.id}
-                      className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-sm last:border-0"
-                    >
+                    <div key={l.commande.id} className="border-b border-slate-100 px-3 py-2 text-sm last:border-0">
+                    <div className="flex items-center justify-between">
                       <span className="text-slate-700">
                         {l.commande.nom} — {l.commande.client}
                         <span className="ml-1.5 text-xs text-slate-400">
@@ -487,12 +510,21 @@ export function PanneauImpressionMasse({
                             )}
                           </>
                         )}
-                        {r?.statut === 'echec' && (
-                          <span className="text-xs font-semibold text-red-600" title={r.message}>
-                            Échec
-                          </span>
-                        )}
+                        {r?.statut === 'echec' && <span className="text-xs font-semibold text-red-600">Échec</span>}
                       </span>
+                    </div>
+                    {/* Cf. retour utilisateur du 2026-12-02 : "quand c'est en échec je vois pas le
+                        message d'erreur" — affiché en clair sous la ligne, plus seulement en infobulle. */}
+                    {r?.message && (
+                      <p
+                        className={`mt-1 break-words rounded px-2 py-1 text-xs ${
+                          r.statut === 'echec' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {r.statut === 'echec' ? 'Raison : ' : '⚠ '}
+                        {r.message}
+                      </p>
+                    )}
                     </div>
                   );
                 })}

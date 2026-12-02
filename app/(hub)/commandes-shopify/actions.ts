@@ -46,58 +46,9 @@ import {
 } from '@/lib/shopify';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
 
-/** Décrémente stock_pins pour les pin's vendus dans une commande Shopify, au moment où son
- * étiquette d'expédition est créée — cf. retour utilisateur du 2026-09-05 : "quand on fait une
- * vente sur shopify il faut que le pin's soit décrémenté [...] au moment ou imprime les
- * expéditions". Trois cas par ligne :
- *  1) Le SKU correspond à un pin unique (catalogue "Pin's à l'unité", stock_pins.sku_pimpit) —
- *     décrémente ce seul pin.
- *  2) Le SKU correspond à un pack (hub_packs) ou un sabot personnalisé (hub_sabots_custom) —
- *     "il y a des fois tous les pins de ce produit qui sont commandés, faut décrémenter tous les
- *     sku de ce produit" : décrémente CHAQUE pin de sa composition (qtes_pins), dans la quantité
- *     prévue par le pack, multipliée par la quantité commandée de ce pack.
- *  3) Aucune correspondance (produit sans lien pin's, ex. un sabot brut) — "si jamais il y a pas
- *     de sku de pin's on décrémente rien" : ignoré silencieusement, jamais d'erreur.
- * Best-effort : ne doit jamais faire échouer la création de l'étiquette (même logique que le
- * fulfillment Shopify juste au-dessus dans ce fichier) — une erreur est juste loguée.
- */
-async function decrementerStockPourVente(lignes: Pick<LigneCommande, 'sku' | 'quantite'>[]): Promise<void> {
-  const supabase = await creerClientSupabaseServeur();
-  const deltaParPin = new Map<string, number>();
-
-  for (const ligne of lignes) {
-    if (!ligne.sku || !ligne.quantite) continue;
-
-    const { data: pin } = await supabase.from('stock_pins').select('airtable_record_id').eq('sku_pimpit', ligne.sku).maybeSingle();
-    if (pin?.airtable_record_id) {
-      deltaParPin.set(pin.airtable_record_id, (deltaParPin.get(pin.airtable_record_id) ?? 0) + ligne.quantite);
-      continue;
-    }
-
-    const [{ data: pack }, { data: sabotCustom }] = await Promise.all([
-      supabase.from('hub_packs').select('qtes_pins').eq('sku_shopify', ligne.sku).maybeSingle(),
-      supabase.from('hub_sabots_custom').select('qtes_pins').eq('sku_shopify', ligne.sku).maybeSingle(),
-    ]);
-    const composition = (pack?.qtes_pins ?? sabotCustom?.qtes_pins) as Record<string, number> | null | undefined;
-    if (composition) {
-      for (const [pinAirtableId, qteDansLot] of Object.entries(composition)) {
-        deltaParPin.set(pinAirtableId, (deltaParPin.get(pinAirtableId) ?? 0) + Number(qteDansLot) * ligne.quantite);
-      }
-    }
-    // Ni pin ni pack/sabot custom trouvé pour ce SKU : rien à décrémenter pour cette ligne.
-  }
-
-  for (const [airtableId, delta] of deltaParPin) {
-    const { data: pinActuel } = await supabase
-      .from('stock_pins')
-      .select('stock_general')
-      .eq('airtable_record_id', airtableId)
-      .maybeSingle();
-    if (!pinActuel) continue;
-    const nouveauStock = Math.max(0, Number(pinActuel.stock_general) - delta);
-    await supabase.from('stock_pins').update({ stock_general: nouveauStock }).eq('airtable_record_id', airtableId);
-  }
-}
+/* Déduction du stock pin's à la création d'étiquette retirée le 2026-12-02 (demande utilisateur :
+ * "enlève la déduction du stock") — elle ralentissait chaque étiquette et n'était pas sûre en
+ * création parallèle (lecture puis écriture du stock). */
 
 export async function chargerPossibilitesExpedition(): Promise<PossibiliteExpedition[]> {
   return listerPossibilitesExpedition();
@@ -240,7 +191,7 @@ export interface ParamsCreerEtiquette {
    * pour le suivi de livraison automatique, pas envoyé à Sendcloud (order_number l'est séparément). */
   commandeShopifyId: number;
   commandeNom: string;
-  /** Lignes de la commande, pour le décrément de stock des pin's vendus — cf. decrementerStockPourVente. */
+  /** Lignes de la commande — plus utilisées ici depuis le retrait de la déduction du stock (2026-12-02). */
   lignes: Pick<LigneCommande, 'sku' | 'quantite'>[];
 }
 
@@ -291,11 +242,6 @@ export async function creerEtiquette(
     console.warn(`Fulfillment Shopify échoué pour ${params.commandeNom}:`, e instanceof Error ? e.message : e);
   }
 
-  try {
-    await decrementerStockPourVente(params.lignes);
-  } catch (e) {
-    console.warn(`Décrément stock pin's échoué pour ${params.commandeNom}:`, e instanceof Error ? e.message : e);
-  }
 
   await enregistrerExpeditionSendcloud({
     commandeShopifyId: params.commandeShopifyId,
@@ -403,7 +349,7 @@ export async function creerEtiquetteLaPoste(params: {
   destinataire: AdresseLaPoste;
   commandeShopifyId: number;
   commandeNom: string;
-  /** Lignes de la commande, pour le décrément de stock des pin's vendus — cf. decrementerStockPourVente. */
+  /** Lignes de la commande — plus utilisées ici depuis le retrait de la déduction du stock (2026-12-02). */
   lignes: Pick<LigneCommande, 'sku' | 'quantite'>[];
 }): Promise<ExpeditionLaPoste> {
   const etiquette = await creerEtiquetteLettre({
@@ -427,11 +373,6 @@ export async function creerEtiquetteLaPoste(params: {
     fulfillmentShopifyId: null,
   });
 
-  try {
-    await decrementerStockPourVente(params.lignes);
-  } catch (e) {
-    console.warn(`Décrément stock pin's échoué pour ${params.commandeNom}:`, e instanceof Error ? e.message : e);
-  }
 
   try {
     const fulfillment = await creerFulfillmentShopify({
@@ -532,4 +473,49 @@ export async function chargerEtiquettesRecentes(depuisIso: string): Promise<Etiq
   );
 
   return [...lignesLaPoste, ...lignesSendcloud].sort((a, b) => (a.creeLe < b.creeLe ? 1 : -1));
+}
+
+// ---- Création en masse par lots (retour utilisateur du 2026-12-02 : "lance les 5 par 5" et "quand
+// c'est en échec je vois pas le message d'erreur"). ----
+
+export type ElementLotEtiquette =
+  | { cle: number; methode: 'laposte'; params: Parameters<typeof creerEtiquetteLaPoste>[0] }
+  | { cle: number; methode: 'sendcloud'; params: ParamsCreerEtiquette };
+
+export type ResultatLotEtiquette =
+  | {
+      cle: number;
+      ok: true;
+      /** La Poste : PDF en base64 (converti en lien côté navigateur). */
+      visualOutputBase64?: string;
+      /** Sendcloud : lien vers la route proxy de l'étiquette. */
+      etiquetteUrl?: string | null;
+      fulfillmentShopifyId: string | null;
+    }
+  | { cle: number; ok: false; message: string };
+
+/** Crée un lot d'étiquettes EN PARALLÈLE côté serveur. Les server actions appelées depuis le
+ * navigateur passent l'une après l'autre (file d'attente Next.js) : sans cette action, lancer 5
+ * appels en même temps côté client ne gagnerait rien.
+ *
+ * Ne lève JAMAIS d'erreur : chaque échec est renvoyé avec son message. En production, Next.js
+ * remplace le message d'une erreur levée dans une server action par un texte générique — c'est
+ * pour ça que la raison des échecs n'apparaissait pas dans le panneau. */
+export async function creerEtiquettesLot(elements: ElementLotEtiquette[]): Promise<ResultatLotEtiquette[]> {
+  return Promise.all(
+    elements.map(async (el): Promise<ResultatLotEtiquette> => {
+      try {
+        if (el.methode === 'laposte') {
+          const expedition = await creerEtiquetteLaPoste(el.params);
+          return { cle: el.cle, ok: true, visualOutputBase64: expedition.visualOutputBase64, fulfillmentShopifyId: expedition.fulfillmentShopifyId };
+        }
+        const r = await creerEtiquette(el.params);
+        return { cle: el.cle, ok: true, etiquetteUrl: r.etiquetteUrl, fulfillmentShopifyId: r.fulfillmentShopifyId };
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.error(`[impression-masse] Échec pour ${el.params.commandeNom} (${el.methode}) :`, message);
+        return { cle: el.cle, ok: false, message: message || 'Erreur inconnue' };
+      }
+    }),
+  );
 }
