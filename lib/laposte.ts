@@ -50,6 +50,20 @@ async function getToken(): Promise<string> {
  * (seul champ obligatoire en plus de zipcode/town/countryCode), `add2` sert de complément
  * (bâtiment/étage/appartement) quand fourni. `countryCode` est un code ISO-3166 NUMÉRIQUE (France
  * = "250"), pas alpha — l'API ne couvre que la France métropolitaine + DOM (cf. CI, page 4). */
+/** Cf. échec du 2026-12-03 ("L'attribut phone ne doit pas dépasser les 15 caractères") : le
+ * téléphone vient tel quel de Shopify (espaces, tirets, points, "+33 (0)6…", parfois deux numéros
+ * "06… / 07…"). On garde le premier numéro, seulement chiffres et "+" initial, on ramène un
+ * +33/0033 français au format 0XXXXXXXXX, et on coupe à 15 caractères en dernier recours. */
+export function telephoneLaPoste(brut: string | null | undefined): string {
+  if (!brut) return '';
+  const premier = brut.split(/[/,;]| ou /i)[0] ?? '';
+  let t = premier.replace(/\(0\)/g, '').replace(/[^\d+]/g, '');
+  t = t.replace(/(?!^)\+/g, '');
+  if (t.startsWith('00')) t = `+${t.slice(2)}`;
+  if (/^\+330?\d{9}$/.test(t)) t = `0${t.slice(-9)}`;
+  return t.slice(0, 15);
+}
+
 export interface AdresseLaPoste {
   nom: string;
   adresse: string;
@@ -159,12 +173,12 @@ export async function creerEtiquetteLettre(params: {
               sender: {
                 address: versAddressBlock(params.expediteur),
                 email: params.expediteur.email,
-                phone: params.expediteur.telephone,
+                phone: telephoneLaPoste(params.expediteur.telephone),
               },
               receiver: {
                 address: versAddressBlock(params.destinataire),
                 email: params.destinataire.email,
-                phone: params.destinataire.telephone,
+                phone: telephoneLaPoste(params.destinataire.telephone),
               },
             },
           ],
