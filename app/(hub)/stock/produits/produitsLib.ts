@@ -5,8 +5,23 @@
  * Lanières n'ont plus de suivi de stock (retour utilisateur du 2026-09-18) — gérés uniquement côté
  * app via un panier de commande. */
 
-export type CouleurChaussure = 'Noir' | 'Kaki' | 'Rose' | 'Gris';
-export type TailleChaussure = '36-37' | '38-39' | '40-41' | '41-42' | '43-44' | '45-46';
+// Bleu, Marron et paires enfant ajoutés le 2026-12-03 (migrations 0140-0141) — les enfants sont des couleurs à
+// part ("Enfant Noir", "Enfant Violet") avec leurs propres tailles.
+export type CouleurChaussure = 'Noir' | 'Kaki' | 'Rose' | 'Gris' | 'Bleu' | 'Marron' | 'Enfant Noir' | 'Enfant Violet';
+export type TailleChaussure =
+  | '36-37'
+  | '38-39'
+  | '40-41'
+  | '41-42'
+  | '43-44'
+  | '45-46'
+  | '23-24'
+  | '25-26'
+  | '27-28'
+  | '29-30'
+  | '31-32'
+  | '33-34'
+  | '35-36';
 
 export interface ChaussureStock {
   id: string;
@@ -80,8 +95,23 @@ export interface VenteSumupLigne {
   quantite: number;
 }
 
-export const COULEURS_CHAUSSURES: CouleurChaussure[] = ['Noir', 'Kaki', 'Rose', 'Gris'];
-export const TAILLES_CHAUSSURES: TailleChaussure[] = ['36-37', '38-39', '40-41', '41-42', '43-44', '45-46'];
+export const COULEURS_CHAUSSURES: CouleurChaussure[] = ['Noir', 'Kaki', 'Rose', 'Gris', 'Bleu', 'Marron', 'Enfant Noir', 'Enfant Violet'];
+export const TAILLES_ADULTE: TailleChaussure[] = ['36-37', '38-39', '40-41', '41-42', '43-44', '45-46'];
+export const TAILLES_ENFANT: TailleChaussure[] = ['23-24', '25-26', '27-28', '29-30', '31-32', '33-34', '35-36'];
+export const TAILLES_CHAUSSURES: TailleChaussure[] = [...TAILLES_ADULTE, ...TAILLES_ENFANT];
+
+/** Couleur lue sur SumUp ("Bleu ciel", "Noir"…) ramenée à une couleur du stock : une taille enfant
+ * fait d'un Noir/Violet une paire enfant. */
+export function normaliserCouleurChaussure(couleurBrute: string, taille: TailleChaussure): CouleurChaussure | null {
+  const c = couleurBrute.trim().toLowerCase().replace(/\s+/g, ' ').replace(/^enfant /, '').replace(/ ciel$/, '');
+  if (TAILLES_ENFANT.includes(taille)) {
+    if (c === 'noir') return 'Enfant Noir';
+    if (c === 'violet') return 'Enfant Violet';
+    return null;
+  }
+  return COULEURS_CHAUSSURES.find((x) => x.toLowerCase() === c) ?? null;
+}
+
 export const MODELES_COQUES: ModeleCoque[] = [
   '13/14/15',
   '13/14 Pro',
@@ -155,8 +185,9 @@ function parserCouleurTaille(description: string | null): { couleur: CouleurChau
   if (parties.length !== 2) return null;
   const [tailleBrute, couleurBrute] = parties;
   const taille = TAILLES_CHAUSSURES.find((t) => t === tailleBrute);
-  const couleur = COULEURS_CHAUSSURES.find((c) => c.toLowerCase() === couleurBrute.toLowerCase());
-  if (!taille || !couleur) return null;
+  if (!taille) return null;
+  const couleur = normaliserCouleurChaussure(couleurBrute, taille);
+  if (!couleur) return null;
   return { couleur, taille };
 }
 
