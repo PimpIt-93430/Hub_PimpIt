@@ -61,6 +61,9 @@ export async function envoyerCommandesWeb(commandes: CommandeWebAEnvoyer[]): Pro
     })),
     lot_at: lotAt,
     ordre: c.source === 'sendcloud_manuel' ? 100000 + i : i,
+    // « À faire sur Sendcloud » : n'apparaît dans l'appli qu'une fois l'étiquette imprimée sur
+    // Sendcloud (suivi remonté sur Shopify), cf. fonction Supabase suivi-commandes-web.
+    en_attente_suivi: c.source === 'sendcloud_manuel',
     envoyee_par: user?.id ?? null,
   }));
 
