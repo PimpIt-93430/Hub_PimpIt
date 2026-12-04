@@ -314,8 +314,18 @@ export function PanneauExpedition({
     return (
       <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
         <p className="mb-2 text-xs font-semibold text-slate-600">
-          Shopify montre cette commande comme expédiée, mais aucune étiquette créée depuis le Hub n&apos;est
-          enregistrée pour elle (expédiée par un autre moyen, ou avant la mise en place du suivi ici).
+          {commande.fulfillments.some((f) => f.trackingUrl?.includes('sendcloud')) ? (
+            <>
+              Étiquette déjà imprimée directement sur Sendcloud
+              {commande.fulfillments.at(-1)?.trackingNumber ? ` (suivi ${commande.fulfillments.at(-1)?.trackingNumber})` : ''}. Pour la
+              réimprimer, va la chercher dans Sendcloud.
+            </>
+          ) : (
+            <>
+              Étiquette déjà faite en dehors du Hub (Shopify montre la commande comme expédiée). Pour la réimprimer, va
+              la chercher là où elle a été créée.
+            </>
+          )}
         </p>
         <button
           type="button"
