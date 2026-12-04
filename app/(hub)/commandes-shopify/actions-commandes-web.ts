@@ -1,7 +1,7 @@
 'use server';
 
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
-import type { LigneCommande } from '@/lib/shopify';
+import { photosLignesShopify, type LigneCommande } from '@/lib/shopify';
 
 export interface CommandeWebAEnvoyer {
   shopifyOrderId: number;
@@ -42,6 +42,7 @@ export async function envoyerCommandesWeb(commandes: CommandeWebAEnvoyer[]): Pro
     data: { user },
   } = await supabase.auth.getUser();
   const lotAt = new Date().toISOString();
+  const photos = await photosLignesShopify(commandes.flatMap((c) => c.lignes));
 
   const lignes = commandes.map((c, i) => ({
     shopify_order_id: c.shopifyOrderId,
@@ -55,6 +56,7 @@ export async function envoyerCommandesWeb(commandes: CommandeWebAEnvoyer[]): Pro
       variante: l.variante,
       sku: l.sku,
       quantite: l.quantite,
+      photo: (l.variantId && photos.get(`v:${l.variantId}`)) || (l.productId && photos.get(`p:${l.productId}`)) || null,
       ...(l.proprietes?.length ? { proprietes: l.proprietes } : {}),
     })),
     lot_at: lotAt,

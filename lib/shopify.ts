@@ -424,6 +424,10 @@ export interface LigneCommande {
    * lib/classification-produits.ts) pour choisir lettre vs colis. null si ligne sans produit associé
    * (article personnalisé supprimé, etc.). */
   productId: number | null;
+  /** Id de la variante Shopify — sert à retrouver sa photo pour l'appli (cf. photosLignesShopify).
+   * Absent sur les commandes mises en cache avant le 2026-12-04 (on retombe alors sur la photo du
+   * produit). */
+  variantId?: number | null;
   /** Champs saisis par le client sur la fiche produit (propriétés de ligne Shopify, ex. « Lettres :
    * ABC123 » sur les clogs Gang, cf. 2026-12-02). Les propriétés commençant par « _ » sont
    * techniques (lien lettre → paire) et ne sont pas gardées. Absent sur les commandes mises en
@@ -574,6 +578,7 @@ function mapperCommandeShopify(o: Record<string, any>): CommandeShopifyAvecMaj {
       sku: li.sku || null,
       quantite: li.quantity,
       productId: li.product_id ?? null,
+      variantId: li.variant_id ?? null,
       proprietes: ((li.properties ?? []) as Array<{ name?: string; value?: unknown }>)
         .filter((p) => p.name && !p.name.startsWith('_') && p.value != null && String(p.value).trim() !== '')
         .map((p) => ({ nom: String(p.name), valeur: String(p.value) })),
@@ -829,3 +834,44 @@ export async function annulerFulfillmentShopify(fulfillmentId: string): Promise<
 // Cf. discussion 2026-08-29 : la mise à jour du suivi manquant vers Shopify tourne désormais en
 // cron (Edge Function envoyer-suivis-boxtal, toutes les 24h) plutôt que depuis le Hub — logique
 // équivalente réimplémentée en Deno, cf. supabase/functions/envoyer-suivis-boxtal/index.ts.
+
+/** Photo Shopify de chaque ligne (photo de la variante, sinon photo principale du produit) pour
+ * l'écran Commandes web de l'appli — beaucoup d'articles (packs, pin's sans SKU, clogs) n'ont pas
+ * de pin correspondant dans le stock, donc pas de photo sans ça. Clés « v:<variantId> » et
+ * « p:<productId> ». Ne lève jamais : en cas d'erreur Shopify, l'envoi se fait sans photo. */
+export async function photosLignesShopify(lignes: Pick<LigneCommande, 'variantId' | 'productId'>[]): Promise<Map<string, string>> {
+  type Noeud = {
+    id: string;
+    image?: { url: string } | null;
+    featuredImage?: { url: string } | null;
+    product?: { featuredImage: { url: string } | null };
+  } | null;
+  const photos = new Map<string, string>();
+  const gids = new Set<string>();
+  for (const l of lignes) {
+    if (l.variantId) gids.add(`gid://shopify/ProductVariant/${l.variantId}`);
+    if (l.productId) gids.add(`gid://shopify/Product/${l.productId}`);
+  }
+  const liste = [...gids];
+  try {
+    for (let i = 0; i < liste.length; i += 100) {
+      const data = await shopifyGraphQL<{ nodes: Noeud[] }>(
+        `query($ids: [ID!]!) { nodes(ids: $ids) {
+          id
+          ... on ProductVariant { image { url(transform: { maxWidth: 1200 }) } product { featuredImage { url(transform: { maxWidth: 1200 }) } } }
+          ... on Product { featuredImage { url(transform: { maxWidth: 1200 }) } }
+        } }`,
+        { ids: liste.slice(i, i + 100) },
+      );
+      for (const n of data.nodes) {
+        if (!n) continue;
+        const estVariante = n.id.includes('ProductVariant');
+        const url = estVariante ? (n.image?.url ?? n.product?.featuredImage?.url) : n.featuredImage?.url;
+        if (url) photos.set(`${estVariante ? 'v' : 'p'}:${n.id.split('/').pop()}`, url);
+      }
+    }
+  } catch (e) {
+    console.error('photosLignesShopify', e);
+  }
+  return photos;
+}
