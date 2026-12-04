@@ -391,9 +391,15 @@ export function PanneauImpressionMasse({
     const imprimees = eligibles
       .filter((l) => resultats.get(l.commande.id)?.statut === 'succes')
       .map((l) => versCommandeWeb(l, l.methode === 'laposte' ? 'laposte' : 'sendcloud'));
-    const aFaireSurSendcloud = exclues
-      .filter((l) => !l.raisonExclusion?.includes('suspendue'))
+    // Les commandes en échec pendant le lot (ex. Mondial Relay « house_number » vide, 31851 du
+    // 2026-12-04) sont faites à la main sur Sendcloud : elles partent aussi dans la file de l'appli.
+    const enEchec = eligibles
+      .filter((l) => resultats.get(l.commande.id)?.statut === 'echec')
       .map((l) => versCommandeWeb(l, 'sendcloud_manuel'));
+    const aFaireSurSendcloud = [
+      ...exclues.filter((l) => !l.raisonExclusion?.includes('suspendue')).map((l) => versCommandeWeb(l, 'sendcloud_manuel')),
+      ...enEchec,
+    ];
     envoyerVersApp([...imprimees, ...aFaireSurSendcloud]);
   };
 
