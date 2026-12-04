@@ -55,12 +55,22 @@ export interface SendcloudAddress {
   phone?: string;
 }
 
+/** Numéro de rue exigé par certains transporteurs (Mondial Relay : « house_number: This field
+ * cannot be blank », commande 31851 du 2026-12-04). On le prend dans l'adresse (« 12 rue… »,
+ * « 12bis… », « rue …, 12 ») ; à défaut « 1 » — sans effet sur une livraison en point relais, où
+ * le colis part au point choisi, et l'adresse complète reste dans address_line_1. */
+function numeroDeRue(a: SendcloudAddress): string {
+  if (a.houseNumber?.trim()) return a.houseNumber.trim();
+  const m = a.addressLine1.match(/^\s*(\d+\s?(?:bis|ter|[a-d])?)\b/i) ?? a.addressLine1.match(/,?\s(\d+\s?(?:bis|ter|[a-d])?)\s*$/i);
+  return m ? m[1].replace(/\s+/g, '') : '1';
+}
+
 function versAddressBody(a: SendcloudAddress) {
   return {
     name: a.name,
     company_name: a.companyName || undefined,
     address_line_1: a.addressLine1,
-    house_number: a.houseNumber || undefined,
+    house_number: numeroDeRue(a),
     postal_code: a.postalCode,
     city: a.city,
     country_code: a.countryIsoCode,
