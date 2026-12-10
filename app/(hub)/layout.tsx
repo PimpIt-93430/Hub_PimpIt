@@ -42,6 +42,7 @@ const CATEGORIES: CategorieNav[] = [
     liens: [
       { href: '/commandes', label: 'Commandes fournisseurs', icone: '📦' },
       { href: '/commandes-revendeurs', label: 'Commandes revendeurs', icone: '🤝' },
+      { href: '/pins-perso', label: "Pin's perso à imprimer", icone: '🖨️' },
     ],
   },
   {
