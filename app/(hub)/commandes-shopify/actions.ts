@@ -8,6 +8,7 @@ import {
   chercherPointsRelais,
   creerEtiquetteEnvoi,
   listerOptionsExpedition,
+  nomTransporteurShopify,
   recupererEnvoi,
   recupererPointEtCarrierCommande,
   recupererPointRelais,
@@ -283,7 +284,8 @@ export async function creerEtiquette(
       commandeShopifyId: params.commandeShopifyId,
       trackingNumber: envoi.trackingNumber,
       trackingUrl: envoi.trackingUrl,
-      trackingCompany: null,
+      // Nom du transporteur indispensable pour TikTok Shop (mappage), cf. lib/sendcloud.ts.
+      trackingCompany: nomTransporteurShopify(params.shippingOptionCode),
     });
     fulfillmentShopifyId = fulfillment.fulfillmentId;
   } catch (e) {

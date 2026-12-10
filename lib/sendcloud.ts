@@ -211,6 +211,41 @@ export async function recupererPointEtCarrierCommande(orderNumber: string): Prom
   };
 }
 
+/** Nom du transporteur à mettre sur le fulfillment Shopify, déduit du code d'offre Sendcloud
+ * ("mondial_relay:service_point,…" → "Mondial Relay"). Cf. retour utilisateur du 2026-12-10
+ * (#32333, TikTok Belgique, balise « Carrier mapping missing ») : sans nom de transporteur sur le
+ * fulfillment, TikTok Shop ne peut pas faire correspondre le suivi à un transporteur et la
+ * commande reste non expédiée côté TikTok. Noms = ceux reconnus par Shopify (et mappés par
+ * défaut par l'app TikTok). */
+const NOMS_TRANSPORTEURS: Record<string, string> = {
+  mondial_relay: 'Mondial Relay',
+  colissimo: 'Colissimo',
+  chronopost: 'Chronopost',
+  dpd: 'DPD',
+  gls: 'GLS',
+  ups: 'UPS',
+  dhl: 'DHL Parcel',
+  dhl_express: 'DHL Express',
+  fedex: 'FedEx',
+  relais_colis: 'Relais Colis',
+  colis_prive: 'Colis Privé',
+  bpost: 'Bpost',
+  postnl: 'PostNL',
+};
+
+export function nomTransporteurShopify(shippingOptionCode: string): string | null {
+  const carrier = shippingOptionCode.split(':')[0]?.trim().toLowerCase();
+  if (!carrier) return null;
+  return (
+    NOMS_TRANSPORTEURS[carrier] ??
+    NOMS_TRANSPORTEURS[carrier.split('_')[0]] ??
+    carrier
+      .split('_')
+      .map((m) => m.charAt(0).toUpperCase() + m.slice(1))
+      .join(' ')
+  );
+}
+
 export interface Envoi {
   id: string;
   parcelId: number;
