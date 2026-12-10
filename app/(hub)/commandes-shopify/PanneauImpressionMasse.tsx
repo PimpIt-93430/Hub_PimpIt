@@ -31,6 +31,7 @@ import {
   versAdresseLaPoste,
   versSendcloudAddress,
 } from './expedition-commun';
+import { estShippedBySeller, verifierTelephone } from '@/lib/verification-telephone';
 
 const POIDS_GRAMMES_DEFAUT = Math.round(POIDS_PAR_DEFAUT_KG * 1000);
 /** Nombre d'étiquettes créées en même temps (retour utilisateur du 2026-12-02 : "5 par 5"). */
@@ -53,6 +54,11 @@ interface Ligne {
   pointRelaisId?: number;
   pointRelaisNom?: string;
   poidsGrammes: number;
+  /** Téléphone normalisé (+33…) des commandes "Shipped by Seller" Sendcloud — cf.
+   * lib/verification-telephone.ts. Absent = téléphone Shopify envoyé tel quel. */
+  telephoneNormalise?: string;
+  /** Avertissement non bloquant (numéro qui ne ressemble pas à un mobile). */
+  avertissementTelephone?: string;
 }
 
 /** Libellé du groupe dans le récapitulatif — "Lettre Suivie" pour La Poste, le nom du transporteur
@@ -166,6 +172,19 @@ export function PanneauImpressionMasse({
           }
 
           const offre = resultat.offre;
+
+          // Cf. retour utilisateur du 2026-12-10 : TikTok "Shipped by Seller" hors La Poste —
+          // téléphone vérifié (code du locker par SMS, e-mail TikTok masqué). Invalide = exclue,
+          // à corriger dans le panneau d'expédition de la commande.
+          let tel: Pick<Ligne, 'telephoneNormalise' | 'avertissementTelephone'> = {};
+          if (estShippedBySeller(commande.moyenExpedition)) {
+            const v = verifierTelephone(destinataire.telephone, destinataire.paysCode);
+            if (!v.ok) {
+              return { commande, eligible: false, raisonExclusion: `téléphone — ${v.erreur}`, poidsGrammes };
+            }
+            tel = { telephoneNormalise: v.normalise ?? undefined, avertissementTelephone: v.avertissement };
+          }
+
           // Point relais : Sendcloud connaît déjà le point choisi par le client à son propre
           // sélecteur post-achat (cf. lib/sendcloud.ts recupererPointEtCarrierCommande, retour
           // utilisateur du 2026-09-05 : "le point de retrait il est deja choisi") — on ne le
@@ -178,7 +197,7 @@ export function PanneauImpressionMasse({
               const pointRelaisNom = await chargerDetailPointRelais(connu.pointRelaisId)
                 .then((p) => p.nom)
                 .catch(() => undefined);
-              return { commande, eligible: true, methode: 'sendcloud', offre, pointRelaisId: connu.pointRelaisId, pointRelaisNom, poidsGrammes };
+              return { commande, eligible: true, methode: 'sendcloud', offre, pointRelaisId: connu.pointRelaisId, pointRelaisNom, poidsGrammes, ...tel };
             }
             // Pas de point confirmé par le client (ou juste auto-assigné par Sendcloud faute de
             // choix réel, cf. autoAssigne) — cf. retour utilisateur du 2026-09-07 : "des fois le
@@ -200,10 +219,11 @@ export function PanneauImpressionMasse({
               offre,
               pointRelaisId: plusProche.id,
               pointRelaisNom: `${plusProche.nom} (plus proche, auto)`,
+              ...tel,
               poidsGrammes,
             };
           }
-          return { commande, eligible: true, methode: 'sendcloud', offre, poidsGrammes };
+          return { commande, eligible: true, methode: 'sendcloud', offre, poidsGrammes, ...tel };
         }),
       );
 
@@ -266,7 +286,9 @@ export function PanneauImpressionMasse({
       params: {
         shippingOptionCode: ligne.offre!.code,
         fromAddress: versSendcloudAddress(exp),
-        toAddress: versSendcloudAddress(destinataire),
+        toAddress: versSendcloudAddress(
+          ligne.telephoneNormalise ? { ...destinataire, telephone: ligne.telephoneNormalise } : destinataire,
+        ),
         poidsKg: ligne.poidsGrammes / 1000,
         dimensionsCm: DIMENSIONS_PAR_DEFAUT,
         totalCommande: { value: Number(ligne.commande.totalPrix) || 1, devise: ligne.commande.devise },
@@ -536,6 +558,19 @@ export function PanneauImpressionMasse({
                 })}
                 {eligibles.length === 0 && <p className="px-3 py-4 text-sm text-slate-400">Aucune commande éligible.</p>}
               </div>
+
+              {eligibles.some((l) => l.avertissementTelephone) && (
+                <div className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <p className="mb-1 font-semibold">Téléphone à vérifier (créées quand même) :</p>
+                  {eligibles
+                    .filter((l) => l.avertissementTelephone)
+                    .map((l) => (
+                      <p key={l.commande.id}>
+                        {l.commande.nom} — {l.commande.client} : {l.avertissementTelephone}
+                      </p>
+                    ))}
+                </div>
+              )}
 
               {exclues.length > 0 && (
                 <details className="mb-3">

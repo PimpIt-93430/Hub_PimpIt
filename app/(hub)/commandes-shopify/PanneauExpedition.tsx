@@ -28,6 +28,7 @@ import {
   POIDS_PAR_DEFAUT_KG,
   versSendcloudAddress,
 } from './expedition-commun';
+import { estShippedBySeller, verifierTelephone } from '@/lib/verification-telephone';
 
 function champ(
   label: string,
@@ -262,15 +263,25 @@ export function PanneauExpedition({
     }
   };
 
+  // Cf. retour utilisateur du 2026-12-10 : commandes TikTok "Shipped by Seller" (ce panneau =
+  // Sendcloud uniquement, La Poste a le sien) — téléphone vérifié et normalisé en +33…, création
+  // bloquée s'il est inexploitable (code du locker envoyé par SMS, e-mail TikTok masqué).
+  const verifTelephone = estShippedBySeller(commande.moyenExpedition)
+    ? verifierTelephone(destinataire.telephone, destinataire.paysCode)
+    : null;
+  const telephoneBloquant = Boolean(verifTelephone && !verifTelephone.ok);
+
   const lancerCreation = async () => {
-    if (!optionChoisie) return;
+    if (!optionChoisie || telephoneBloquant) return;
     setEnCours(true);
     setErreur(null);
     try {
       const { envoi, etiquetteUrl, fulfillmentShopifyId } = await creerEtiquette({
         shippingOptionCode: optionChoisie.code,
         fromAddress: versSendcloudAddress(expediteur),
-        toAddress: versSendcloudAddress(destinataire),
+        toAddress: versSendcloudAddress(
+          verifTelephone?.normalise ? { ...destinataire, telephone: verifTelephone.normalise } : destinataire,
+        ),
         poidsKg: Number(poids),
         dimensionsCm: { longueur: Number(longueur), largeur: Number(largeur), hauteur: Number(hauteur) },
         totalCommande: { value: Number(commande.totalPrix) || 1, devise: commande.devise },
@@ -506,6 +517,18 @@ export function PanneauExpedition({
         {champ('Ville', destinataire.ville, (v) => setDestinataire({ ...destinataire, ville: v }))}
         {champ('Code postal', destinataire.codePostal, (v) => setDestinataire({ ...destinataire, codePostal: v }))}
       </div>
+      {verifTelephone && !verifTelephone.ok && (
+        <p className="-mt-1 mb-3 rounded-lg bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-700">
+          Téléphone : {verifTelephone.erreur} — corrige-le ci-dessus avant de créer l&apos;étiquette (le client reçoit
+          son code de retrait par SMS).
+        </p>
+      )}
+      {verifTelephone?.ok && verifTelephone.avertissement && (
+        <p className="-mt-1 mb-3 rounded-lg bg-amber-50 px-2.5 py-2 text-xs text-amber-800">Téléphone : {verifTelephone.avertissement}.</p>
+      )}
+      {verifTelephone?.ok && !verifTelephone.avertissement && (
+        <p className="-mt-1 mb-3 text-xs text-emerald-700">Téléphone vérifié — envoyé à Sendcloud : {verifTelephone.normalise}</p>
+      )}
 
       <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
         Colis
@@ -598,7 +621,7 @@ export function PanneauExpedition({
       {erreur && <p className="mb-2 text-xs font-semibold text-red-600">{erreur}</p>}
 
       {(() => {
-        const pointRelaisManquant = Boolean(optionChoisie?.pointRelaisRequis) && !pointRelaisChoisi;
+        const pointRelaisManquant = (Boolean(optionChoisie?.pointRelaisRequis) && !pointRelaisChoisi) || telephoneBloquant;
         return confirmer ? (
           <div>
             {optionChoisie?.pointRelaisRequis && pointRelaisChoisi && (
@@ -625,7 +648,13 @@ export function PanneauExpedition({
             type="button"
             onClick={() => setConfirmer(true)}
             disabled={!optionChoisie || pointRelaisManquant}
-            title={pointRelaisManquant ? 'Choisis un point relais avant de continuer' : undefined}
+            title={
+              telephoneBloquant
+                ? 'Téléphone du destinataire à corriger avant de continuer'
+                : pointRelaisManquant
+                  ? 'Choisis un point relais avant de continuer'
+                  : undefined
+            }
             className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-40"
           >
             Créer l&apos;étiquette (payant)
