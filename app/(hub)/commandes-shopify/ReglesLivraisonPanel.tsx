@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { PRIX_LETTRE_VERTE_SUIVIE_HT } from '@/lib/laposte';
-import type { ClassePoids, ClasseDestination, RegleLivraison } from '@/lib/regles-livraison';
+import { PAYS_REGLES, nomPays, type ClassePoids, type ClasseDestination, type RegleLivraison } from '@/lib/regles-livraison';
 import type { OptionExpedition } from '@/lib/sendcloud';
 import type { PossibiliteExpedition } from '@/lib/shopify';
-import { chargerOptionsExpeditionCompte, chargerPossibilitesExpedition, enregistrerReglesLivraison } from './actions';
+import { chargerOptionsExpeditionCompte, chargerOptionsExpeditionPays, chargerPossibilitesExpedition, enregistrerReglesLivraison } from './actions';
 import { chargerExpediteur, versSendcloudAddress } from './expedition-commun';
 
 const LABEL_POIDS: Record<ClassePoids, string> = { leger: 'Léger', lourd: 'Lourd', tous: 'Tous poids' };
@@ -52,6 +52,14 @@ export function ReglesLivraisonPanel({
   const [nouveauPoids, setNouveauPoids] = useState<ClassePoids>('tous');
   const [nouvelleDestination, setNouvelleDestination] = useState<ClasseDestination>('tous');
   const [erreur, setErreur] = useState<string | null>(null);
+  // Règles par pays (cf. retour utilisateur du 2026-12-10) — offres Sendcloud chargées par pays,
+  // à la demande (adresse représentative du pays, cf. actions.ts chargerOptionsExpeditionPays).
+  const [optionsParPays, setOptionsParPays] = useState<Record<string, OptionExpedition[]>>({});
+  const paysDemandes = useRef(new Set<string>());
+  const [ajoutPays, setAjoutPays] = useState(false);
+  const [nouveauPaysCode, setNouveauPaysCode] = useState('');
+  const [nouveauPaysMoyen, setNouveauPaysMoyen] = useState('');
+  const [nouveauPaysPoids, setNouveauPaysPoids] = useState<ClassePoids>('tous');
 
   useEffect(() => {
     const expediteur = chargerExpediteur();
@@ -106,6 +114,7 @@ export function ReglesLivraisonPanel({
     }
     const manuelles: Ligne[] = [];
     for (const r of brouillon) {
+      if (r.pays) continue;
       if (!r.moyenExpedition) continue;
       const cle = `${r.moyenExpedition}|${r.poids}|${r.destination}`;
       if (clesVues.has(cle)) continue;
@@ -130,7 +139,7 @@ export function ReglesLivraisonPanel({
     });
   };
 
-  const regleDe = (l: Ligne) => brouillon.find((r) => r.moyenExpedition === l.moyenExpedition && r.poids === l.poids && r.destination === l.destination);
+  const regleDe = (l: Ligne) => brouillon.find((r) => !r.pays && r.moyenExpedition === l.moyenExpedition && r.poids === l.poids && r.destination === l.destination);
 
   const definirTransporteur = (l: Ligne, valeur: string) => {
     const existante = regleDe(l);
@@ -145,13 +154,13 @@ export function ReglesLivraisonPanel({
     } else {
       sauvegarder([
         ...brouillon,
-        { id: `regle-${Date.now()}-${Math.random()}`, moyenExpedition: l.moyenExpedition, poids: l.poids, destination: l.destination, transporteur, code },
+        { id: `regle-${Date.now()}-${Math.random()}`, moyenExpedition: l.moyenExpedition, poids: l.poids, destination: l.destination, transporteur, code, pays: '' },
       ]);
     }
   };
 
   const supprimerLigneManuelle = (l: Ligne) => {
-    sauvegarder(brouillon.filter((r) => !(r.moyenExpedition === l.moyenExpedition && r.poids === l.poids && r.destination === l.destination)));
+    sauvegarder(brouillon.filter((r) => r.pays || !(r.moyenExpedition === l.moyenExpedition && r.poids === l.poids && r.destination === l.destination)));
   };
 
   const ajouterManuelle = () => {
@@ -165,6 +174,7 @@ export function ReglesLivraisonPanel({
         destination: nouvelleDestination,
         transporteur: 'sendcloud',
         code: '',
+        pays: '',
       },
     ]);
     setNouveauMoyen('');
@@ -172,6 +182,63 @@ export function ReglesLivraisonPanel({
     setNouvelleDestination('tous');
     setAjoutManuel(false);
   };
+
+  const reglesPays = useMemo(
+    () => brouillon.filter((r) => r.pays).sort((a, b) => nomPays(a.pays).localeCompare(nomPays(b.pays), 'fr')),
+    [brouillon],
+  );
+  const moyensConnus = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of possibilites) if (p.moyenExpedition) s.add(p.moyenExpedition);
+    for (const r of brouillon) if (r.moyenExpedition) s.add(r.moyenExpedition);
+    return [...s].sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [possibilites, brouillon]);
+
+  const paysACharger = useMemo(() => [...new Set(reglesPays.map((r) => r.pays))].join(','), [reglesPays]);
+  useEffect(() => {
+    const expediteur = chargerExpediteur();
+    if (!expediteur.adresse1 || !paysACharger) return;
+    const adresse = versSendcloudAddress(expediteur);
+    for (const pays of paysACharger.split(',')) {
+      if (paysDemandes.current.has(pays)) continue;
+      paysDemandes.current.add(pays);
+      chargerOptionsExpeditionPays(adresse, pays)
+        .catch(() => [] as OptionExpedition[])
+        .then((options) => setOptionsParPays((p) => ({ ...p, [pays]: options })));
+    }
+  }, [paysACharger]);
+
+  const modifierReglePays = (id: string, modif: Partial<RegleLivraison>) => {
+    sauvegarder(brouillon.map((r) => (r.id === id ? { ...r, ...modif } : r)));
+  };
+
+  const definirTransporteurPays = (id: string, valeur: string) => {
+    if (valeur === VALEUR_LAPOSTE) modifierReglePays(id, { transporteur: 'laposte', code: '' });
+    else modifierReglePays(id, { transporteur: 'sendcloud', code: valeur });
+  };
+
+  const ajouterReglePays = () => {
+    if (!nouveauPaysCode || !nouveauPaysMoyen) return;
+    sauvegarder([
+      ...brouillon,
+      {
+        id: `regle-${Date.now()}-${Math.random()}`,
+        moyenExpedition: nouveauPaysMoyen,
+        poids: nouveauPaysPoids,
+        destination: 'tous',
+        transporteur: 'sendcloud',
+        code: '',
+        pays: nouveauPaysCode,
+      },
+    ]);
+    setNouveauPaysCode('');
+    setNouveauPaysMoyen('');
+    setNouveauPaysPoids('tous');
+    setAjoutPays(false);
+  };
+
+  const classeChamp =
+    'rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm focus:border-indigo-300 focus:outline-none';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/20" onClick={onFermer}>
@@ -205,6 +272,132 @@ export function ReglesLivraisonPanel({
           </p>
         )}
 
+        <div className="mb-5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3">
+          <div className="mb-1 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-800">Règles par pays</h3>
+            {!ajoutPays && (
+              <button
+                type="button"
+                onClick={() => setAjoutPays(true)}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                + Règle pour un pays
+              </button>
+            )}
+          </div>
+          <p className="mb-3 text-xs text-slate-500">
+            Prioritaires sur les règles générales ci-dessous : une commande vers ce pays avec ce mode de livraison
+            utilise ce transporteur. Tant qu&apos;aucun transporteur n&apos;est choisi, c&apos;est la règle générale qui
+            s&apos;applique.
+          </p>
+
+          {ajoutPays && (
+            <div className="mb-3 rounded-lg border border-slate-200 bg-white p-3">
+              <div className="mb-2 flex flex-wrap gap-2">
+                <select value={nouveauPaysCode} onChange={(e) => setNouveauPaysCode(e.target.value)} className={classeChamp}>
+                  <option value="">Pays…</option>
+                  {PAYS_REGLES.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.nom}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={nouveauPaysMoyen}
+                  onChange={(e) => setNouveauPaysMoyen(e.target.value)}
+                  className={`${classeChamp} min-w-[220px] flex-1`}
+                >
+                  <option value="">Mode de livraison Shopify…</option>
+                  {moyensConnus.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <select value={nouveauPaysPoids} onChange={(e) => setNouveauPaysPoids(e.target.value as ClassePoids)} className={classeChamp}>
+                  <option value="tous">Tous poids</option>
+                  <option value="leger">Léger</option>
+                  <option value="lourd">Lourd</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={ajouterReglePays}
+                  disabled={!nouveauPaysCode || !nouveauPaysMoyen}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+                >
+                  Ajouter
+                </button>
+                <button type="button" onClick={() => setAjoutPays(false)} className="text-xs font-semibold text-slate-500 hover:underline">
+                  Annuler
+                </button>
+              </div>
+            </div>
+          )}
+
+          {reglesPays.length === 0 && !ajoutPays && <p className="text-xs text-slate-400">Aucune règle par pays pour l&apos;instant.</p>}
+
+          <div className="flex flex-col gap-2">
+            {reglesPays.map((r) => {
+              const options = optionsParPays[r.pays];
+              const valeurActuelle = r.transporteur === 'laposte' ? VALEUR_LAPOSTE : r.code;
+              // Code choisi absent des offres chargées (ex. offre retirée) : gardé visible plutôt que
+              // de faire croire qu'aucun transporteur n'est choisi.
+              const codeInconnu = r.transporteur === 'sendcloud' && r.code && options && !options.some((o) => o.code === r.code);
+              return (
+                <div key={r.id} className="rounded-lg border border-slate-100 bg-white p-2.5">
+                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 font-semibold text-indigo-700">{nomPays(r.pays)}</span>
+                    <span className="font-semibold text-slate-700">{r.moyenExpedition}</span>
+                    <select
+                      value={r.poids}
+                      onChange={(e) => modifierReglePays(r.id, { poids: e.target.value as ClassePoids })}
+                      className="rounded-full border-0 bg-slate-100 px-2 py-0.5 text-xs text-slate-500 focus:outline-none"
+                    >
+                      <option value="tous">Tous poids</option>
+                      <option value="leger">Léger</option>
+                      <option value="lourd">Lourd</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => sauvegarder(brouillon.filter((x) => x.id !== r.id))}
+                      className="ml-auto text-slate-300 hover:text-red-500"
+                      title="Supprimer cette règle"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <select
+                    value={valeurActuelle}
+                    onChange={(e) => definirTransporteurPays(r.id, e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-indigo-300 focus:bg-white focus:outline-none"
+                  >
+                    <option value={VALEUR_VIDE}>— Transporteur à choisir (règle générale en attendant) —</option>
+                    <option value={VALEUR_LAPOSTE}>La Poste — Lettre Verte Suivie ({PRIX_LETTRE_VERTE_SUIVIE_HT.toFixed(2)} € fixe)</option>
+                    {codeInconnu && <option value={r.code}>{r.code} (offre introuvable vers ce pays)</option>}
+                    {grouperParTransporteur(options ?? []).map(([transporteur, offres]) => (
+                      <optgroup key={transporteur} label={transporteur}>
+                        {offres.map((o) => (
+                          <option key={o.code} value={o.code}>
+                            {o.nom} {o.pointRelaisRequis ? '(point relais)' : ''}
+                            {o.prix != null ? ` — ${o.prix.value.toFixed(2)} €` : ''} ({o.code})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  {!options && <p className="mt-1 text-[11px] text-slate-400">Chargement des offres vers {nomPays(r.pays)}…</p>}
+                  {options && options.length === 0 && (
+                    <p className="mt-1 text-[11px] text-amber-700">Aucune offre Sendcloud trouvée vers {nomPays(r.pays)}.</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <h3 className="mb-2 text-sm font-bold text-slate-800">Règles générales</h3>
         <div className="mb-4 flex flex-col gap-2">
           {lignes.map((l) => {
             const existante = regleDe(l);

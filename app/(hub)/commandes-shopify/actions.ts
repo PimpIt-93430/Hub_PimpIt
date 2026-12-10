@@ -63,7 +63,7 @@ export async function chargerReglesLivraisonAction(): Promise<RegleLivraison[]> 
   const supabase = await creerClientSupabaseServeur();
   const { data, error } = await supabase
     .from('regles_livraison')
-    .select('id, moyen_expedition, poids, destination, transporteur, code')
+    .select('id, moyen_expedition, poids, destination, transporteur, code, pays')
     .order('moyen_expedition');
   if (error) throw new Error(error.message);
   return (data ?? []).map((r) => ({
@@ -73,6 +73,7 @@ export async function chargerReglesLivraisonAction(): Promise<RegleLivraison[]> 
     destination: r.destination,
     transporteur: r.transporteur,
     code: r.code,
+    pays: r.pays ?? '',
   }));
 }
 
@@ -98,6 +99,7 @@ export async function enregistrerReglesLivraison(regles: RegleLivraison[]): Prom
         destination: r.destination,
         transporteur: r.transporteur,
         code: r.code,
+        pays: r.pays ?? '',
         created_by: user.id,
       })),
     );
@@ -153,6 +155,52 @@ export async function chargerOptionsExpeditionCompte(
       ? { name: '—', addressLine1: '1 rue de Rivoli', postalCode: '75001', city: 'Paris', countryIsoCode: 'FR' }
       : { name: '—', addressLine1: 'Rue Julien Mullie 60', postalCode: '7711', city: 'Mouscron', countryIsoCode: 'BE' };
   return listerOptionsExpedition({ fromAddress, toAddress, poidsKg: 0.2 });
+}
+
+/** Adresse représentative (capitale) par pays — pour lister les offres Sendcloud réellement
+ * disponibles vers CE pays dans une règle par pays (cf. retour utilisateur du 2026-12-10). */
+const ADRESSES_PAYS: Record<string, { addressLine1: string; postalCode: string; city: string }> = {
+  DE: { addressLine1: 'Unter den Linden 1', postalCode: '10117', city: 'Berlin' },
+  AT: { addressLine1: 'Stephansplatz 1', postalCode: '1010', city: 'Wien' },
+  BE: { addressLine1: 'Rue de la Loi 16', postalCode: '1000', city: 'Bruxelles' },
+  BG: { addressLine1: 'Vitosha 1', postalCode: '1000', city: 'Sofia' },
+  CY: { addressLine1: 'Makariou 1', postalCode: '1065', city: 'Nicosia' },
+  HR: { addressLine1: 'Ilica 1', postalCode: '10000', city: 'Zagreb' },
+  DK: { addressLine1: 'Strøget 1', postalCode: '1160', city: 'København' },
+  ES: { addressLine1: 'Calle Mayor 1', postalCode: '28013', city: 'Madrid' },
+  EE: { addressLine1: 'Viru 1', postalCode: '10140', city: 'Tallinn' },
+  FI: { addressLine1: 'Mannerheimintie 1', postalCode: '00100', city: 'Helsinki' },
+  GR: { addressLine1: 'Ermou 1', postalCode: '10563', city: 'Athina' },
+  GP: { addressLine1: '1 rue Frébault', postalCode: '97110', city: 'Pointe-à-Pitre' },
+  GF: { addressLine1: '1 rue Lallouette', postalCode: '97300', city: 'Cayenne' },
+  HU: { addressLine1: 'Váci utca 1', postalCode: '1052', city: 'Budapest' },
+  IE: { addressLine1: "1 O'Connell Street", postalCode: 'D01 F5P2', city: 'Dublin' },
+  IT: { addressLine1: 'Via del Corso 1', postalCode: '00186', city: 'Roma' },
+  RE: { addressLine1: '1 rue de Paris', postalCode: '97400', city: 'Saint-Denis' },
+  LV: { addressLine1: 'Brīvības 1', postalCode: '1050', city: 'Rīga' },
+  LT: { addressLine1: 'Gedimino 1', postalCode: '01103', city: 'Vilnius' },
+  LU: { addressLine1: 'Grand-Rue 1', postalCode: '1661', city: 'Luxembourg' },
+  MT: { addressLine1: 'Republic Street 1', postalCode: 'VLT 1110', city: 'Valletta' },
+  MQ: { addressLine1: '1 rue Victor Hugo', postalCode: '97200', city: 'Fort-de-France' },
+  YT: { addressLine1: '1 rue du Commerce', postalCode: '97600', city: 'Mamoudzou' },
+  MC: { addressLine1: 'Boulevard des Moulins 1', postalCode: '98000', city: 'Monaco' },
+  NO: { addressLine1: 'Karl Johans gate 1', postalCode: '0154', city: 'Oslo' },
+  NL: { addressLine1: 'Damrak 1', postalCode: '1012 LG', city: 'Amsterdam' },
+  PL: { addressLine1: 'Nowy Świat 1', postalCode: '00-496', city: 'Warszawa' },
+  PT: { addressLine1: 'Rua Augusta 1', postalCode: '1100-048', city: 'Lisboa' },
+  CZ: { addressLine1: 'Václavské náměstí 1', postalCode: '11000', city: 'Praha' },
+  RO: { addressLine1: 'Calea Victoriei 1', postalCode: '010061', city: 'București' },
+  GB: { addressLine1: '1 Oxford Street', postalCode: 'W1D 1AN', city: 'London' },
+  SK: { addressLine1: 'Obchodná 1', postalCode: '81106', city: 'Bratislava' },
+  SI: { addressLine1: 'Čopova 1', postalCode: '1000', city: 'Ljubljana' },
+  SE: { addressLine1: 'Drottninggatan 1', postalCode: '11151', city: 'Stockholm' },
+  CH: { addressLine1: 'Bahnhofstrasse 1', postalCode: '8001', city: 'Zürich' },
+};
+
+export async function chargerOptionsExpeditionPays(fromAddress: SendcloudAddress, pays: string): Promise<OptionExpedition[]> {
+  const adresse = ADRESSES_PAYS[pays];
+  if (!adresse) return [];
+  return listerOptionsExpedition({ fromAddress, toAddress: { name: '—', ...adresse, countryIsoCode: pays }, poidsKg: 0.2 });
 }
 
 /** Points relais disponibles autour de l'adresse du destinataire — utilisé seulement en secours

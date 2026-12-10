@@ -29,6 +29,53 @@ export interface RegleLivraison {
   /** Sendcloud uniquement (shipping_option_code) — vide/ignoré si transporteur === 'laposte'
    * (tarif contractuel fixe, cf. lib/laposte.ts PRIX_LETTRE_VERTE_SUIVIE_HT, pas de code à choisir). */
   code: string;
+  /** Code ISO du pays visé (ex. 'BE') — '' = règle générale (France/International/Tous). Cf. retour
+   * utilisateur du 2026-12-10 : "il faut que je puisse créer des règles par pays". Une règle pays
+   * est PRIORITAIRE sur la règle générale de la même ligne (mode de livraison × poids). */
+  pays: string;
+}
+
+/** Pays proposés pour une règle par pays — nom affiché en français. */
+export const PAYS_REGLES: { code: string; nom: string }[] = [
+  { code: 'DE', nom: 'Allemagne' },
+  { code: 'AT', nom: 'Autriche' },
+  { code: 'BE', nom: 'Belgique' },
+  { code: 'BG', nom: 'Bulgarie' },
+  { code: 'CY', nom: 'Chypre' },
+  { code: 'HR', nom: 'Croatie' },
+  { code: 'DK', nom: 'Danemark' },
+  { code: 'ES', nom: 'Espagne' },
+  { code: 'EE', nom: 'Estonie' },
+  { code: 'FI', nom: 'Finlande' },
+  { code: 'GR', nom: 'Grèce' },
+  { code: 'GP', nom: 'Guadeloupe' },
+  { code: 'GF', nom: 'Guyane' },
+  { code: 'HU', nom: 'Hongrie' },
+  { code: 'IE', nom: 'Irlande' },
+  { code: 'IT', nom: 'Italie' },
+  { code: 'RE', nom: 'La Réunion' },
+  { code: 'LV', nom: 'Lettonie' },
+  { code: 'LT', nom: 'Lituanie' },
+  { code: 'LU', nom: 'Luxembourg' },
+  { code: 'MT', nom: 'Malte' },
+  { code: 'MQ', nom: 'Martinique' },
+  { code: 'YT', nom: 'Mayotte' },
+  { code: 'MC', nom: 'Monaco' },
+  { code: 'NO', nom: 'Norvège' },
+  { code: 'NL', nom: 'Pays-Bas' },
+  { code: 'PL', nom: 'Pologne' },
+  { code: 'PT', nom: 'Portugal' },
+  { code: 'CZ', nom: 'République tchèque' },
+  { code: 'RO', nom: 'Roumanie' },
+  { code: 'GB', nom: 'Royaume-Uni' },
+  { code: 'SK', nom: 'Slovaquie' },
+  { code: 'SI', nom: 'Slovénie' },
+  { code: 'SE', nom: 'Suède' },
+  { code: 'CH', nom: 'Suisse' },
+];
+
+export function nomPays(code: string): string {
+  return PAYS_REGLES.find((p) => p.code === code)?.nom ?? code;
 }
 
 export const CLE_REGLES_LIVRAISON = 'regles-livraison-v2';
@@ -58,8 +105,21 @@ export function trouverRegle(
   const code = (paysCode ?? '').toUpperCase();
   const estFrance = code === 'FR';
   const estDom = CODES_PAYS_DOM.includes(code);
+  // Règle pour CE pays d'abord (cf. retour utilisateur du 2026-12-10) — le pays suffit, la classe
+  // destination est ignorée ; sinon la règle générale, comme avant.
+  const reglePays = regles.find(
+    (r) =>
+      r.pays &&
+      r.pays === code &&
+      r.moyenExpedition === moyenExpedition &&
+      (r.poids === 'tous' || r.poids === poids) &&
+      // Règle pays créée mais transporteur pas encore choisi : ne bloque pas la règle générale.
+      (r.transporteur === 'laposte' || r.code !== ''),
+  );
+  if (reglePays) return reglePays;
   return (
     regles.find((r) => {
+      if (r.pays) return false;
       if (r.moyenExpedition !== moyenExpedition) return false;
       if (r.poids !== 'tous' && r.poids !== poids) return false;
       if (r.destination === 'tous') return true;
@@ -83,6 +143,7 @@ function migrer(brut: unknown): RegleLivraison[] {
       destination: r?.destination === 'france' || r?.destination === 'international' ? r.destination : 'tous',
       transporteur: r?.transporteur === 'laposte' ? 'laposte' : 'sendcloud',
       code: typeof r?.code === 'string' ? r.code : '',
+      pays: '',
     }));
 }
 
