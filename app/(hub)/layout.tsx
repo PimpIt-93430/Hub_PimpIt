@@ -106,6 +106,7 @@ const CATEGORIES: CategorieNav[] = [
       { href: '/tresorerie', label: 'Trésorerie', icone: '🏦' },
       { href: '/charges-recettes', label: 'Charges & recettes', icone: '⚖️' },
       { href: '/trou', label: 'Trou', icone: '🕳️' },
+      { href: '/pubs', label: 'Pubs (Meta, Snap, TikTok)', icone: '📣', admin: true },
     ],
   },
   // "Commercial" (Clients, Tâches, Recommandations) et les autres écrans Shopify/Airtable mis de

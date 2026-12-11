@@ -133,3 +133,42 @@ export async function pubTikTokParMoisQonto(depuis = '2025-07-01'): Promise<Map<
   }
   return parMois;
 }
+
+/** Canaux de pub reconnus dans les libellés Qonto (relevés le 2026-12-11 : « FACEBK *… » pour Meta,
+ * « SNAP INC SNAP SNAP ADS », « TikTok Ads » / « TIKTOK ADS » ; Google Ads : aucun paiement à ce jour,
+ * « Google Workspace » / « GSUITE » sont la messagerie, pas de la pub). */
+export const CANAUX_PUB: { canal: string; libelle: string; regex: RegExp }[] = [
+  { canal: 'meta', libelle: 'Meta (Facebook / Instagram)', regex: /^facebk\b|facebook|meta platforms/i },
+  { canal: 'snap', libelle: 'Snapchat', regex: /snap\s*(inc|ads)/i },
+  { canal: 'tiktok', libelle: 'TikTok', regex: /tik\s*tok\s*ads/i },
+  { canal: 'google', libelle: 'Google Ads', regex: /google\s*\*?\s*ads|adwords/i },
+];
+
+/** Dépenses de pub par canal et par mois (débits moins remboursements), lecture seule. */
+export async function depensesPubParMoisQonto(depuis = '2025-07-01') {
+  const { bank_accounts } = await appelQonto<{ bank_accounts: { id: string }[] }>('/bank_accounts?per_page=100');
+  const res = new Map<string, { canal: string; mois: string; montant: number; nb: number }>();
+  for (const compte of bank_accounts) {
+    let page: number | null = 1;
+    while (page) {
+      const d: {
+        transactions: { label: string; amount: number | string; side: string; settled_at: string | null; emitted_at: string }[];
+        meta?: { next_page?: number | null };
+      } = await appelQonto(
+        `/transactions?bank_account_id=${compte.id}&settled_at_from=${depuis}T00:00:00Z&per_page=100&page=${page}&status[]=completed`,
+      );
+      for (const t of d.transactions) {
+        const c = CANAUX_PUB.find((x) => x.regex.test(t.label ?? ''));
+        if (!c) continue;
+        const mois = (t.settled_at ?? t.emitted_at).slice(0, 7);
+        const cle = `${c.canal}:${mois}`;
+        const l = res.get(cle) ?? { canal: c.canal, mois, montant: 0, nb: 0 };
+        l.montant += (t.side === 'debit' ? 1 : -1) * Number(t.amount);
+        l.nb++;
+        res.set(cle, l);
+      }
+      page = d.meta?.next_page ?? null;
+    }
+  }
+  return [...res.values()].map((l) => ({ ...l, montant: Math.round(l.montant * 100) / 100 }));
+}

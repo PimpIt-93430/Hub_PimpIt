@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 
-import { pubTikTokParMoisQonto } from '@/lib/qonto';
+import { depensesPubParMoisQonto } from '@/lib/qonto';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
 
 /**
@@ -371,17 +371,22 @@ export async function importerHistorique(etat?: EtatImportTikTok) {
   const b = liste[e.shopIndex];
   if (!b) {
     if (e.phase === 'pub') return { termine: true, etat: e, message: 'Import terminé.' };
-    // Dernière étape : la pub TikTok payée par carte, relevée sur Qonto (migration 0148).
-    const parMois = await pubTikTokParMoisQonto();
+    // Dernière étape : la pub payée par carte, relevée sur Qonto en une seule lecture — TikTok
+    // (tiktok_pub_mensuelle, migration 0148) et tous les canaux (pub_mensuelle, migration 0154).
+    const depenses = await depensesPubParMoisQonto();
     const supabase = await creerClientSupabaseServeur();
-    const lignes = [...parMois].map(([mois, m]) => ({
-      mois,
-      montant: Math.round(m.montant * 100) / 100,
-      nb_paiements: m.nb,
-      mis_a_jour_le: new Date().toISOString(),
-    }));
+    const maintenant = new Date().toISOString();
+    const lignes = depenses
+      .filter((d) => d.canal === 'tiktok')
+      .map((d) => ({ mois: d.mois, montant: d.montant, nb_paiements: d.nb, mis_a_jour_le: maintenant }));
     if (lignes.length) {
       const { error } = await supabase.from('tiktok_pub_mensuelle').upsert(lignes);
+      if (error) throw new Error(error.message);
+    }
+    if (depenses.length) {
+      const { error } = await supabase
+        .from('pub_mensuelle')
+        .upsert(depenses.map((d) => ({ canal: d.canal, mois: d.mois, montant: d.montant, nb_paiements: d.nb, mis_a_jour_le: maintenant })));
       if (error) throw new Error(error.message);
     }
     const total = lignes.reduce((s, l) => s + l.montant, 0);
