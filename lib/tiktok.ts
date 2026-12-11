@@ -1,0 +1,316 @@
+import { createHmac } from 'node:crypto';
+
+import { creerClientSupabaseServeur } from '@/lib/supabase/server';
+
+/**
+ * Client API TikTok Shop (Partner API, versions 202309+) — LECTURE SEULE (travail du 2026-12-11).
+ *
+ * Clés : TIKTOK_APP_KEY / TIKTOK_APP_SECRET (.env.local + Vercel). Jetons OAuth de la boutique
+ * dans la table tiktok_connexion (migration 0145), obtenus via /api/tiktok/callback quand un admin
+ * clique « Autoriser » sur /tiktok-shop/analyse.
+ *
+ * Signature (doc officielle « Sign your API request ») :
+ *   1. paramètres de requête sauf `sign` et `access_token`, triés par nom ;
+ *   2. concaténés en `{clé}{valeur}` ;
+ *   3. préfixés par le chemin de l'API ;
+ *   4. suivis du corps JSON brut (sauf multipart) ;
+ *   5. entourés du secret : secret + chaîne + secret ;
+ *   6. HMAC-SHA256 avec le secret, en hexadécimal.
+ * Le jeton part dans l'en-tête `x-tts-access-token`.
+ */
+
+export const TIKTOK_API = 'https://open-api.tiktokglobalshop.com';
+const TIKTOK_AUTH = 'https://auth.tiktok-shops.com';
+
+function cles() {
+  const appKey = process.env.TIKTOK_APP_KEY;
+  const appSecret = process.env.TIKTOK_APP_SECRET;
+  if (!appKey || !appSecret) throw new Error('TIKTOK_APP_KEY / TIKTOK_APP_SECRET manquants (.env.local ou Vercel).');
+  return { appKey, appSecret };
+}
+
+export function signer(chemin: string, params: Record<string, string>, corps: string, secret: string): string {
+  const base =
+    chemin +
+    Object.keys(params)
+      .filter((k) => k !== 'sign' && k !== 'access_token')
+      .sort()
+      .map((k) => `${k}${params[k]}`)
+      .join('') +
+    corps;
+  return createHmac('sha256', secret).update(secret + base + secret).digest('hex');
+}
+
+// ---------- OAuth ----------
+
+type ReponseJeton = {
+  access_token: string;
+  access_token_expire_in: number; // horodatage Unix (s) d'expiration
+  refresh_token: string;
+  refresh_token_expire_in: number;
+  open_id?: string;
+  seller_name?: string;
+  seller_base_region?: string;
+};
+
+async function appelJeton(chemin: string, params: Record<string, string>): Promise<ReponseJeton> {
+  const url = `${TIKTOK_AUTH}${chemin}?${new URLSearchParams(params)}`;
+  const res = await fetch(url, { cache: 'no-store' });
+  const json = await res.json();
+  if (!res.ok || json.code !== 0) throw new Error(`TikTok auth ${json.code ?? res.status} : ${json.message ?? 'erreur'}`);
+  return json.data as ReponseJeton;
+}
+
+async function enregistrerJeton(d: ReponseJeton) {
+  const supabase = await creerClientSupabaseServeur();
+  const { error } = await supabase.from('tiktok_connexion').upsert({
+    id: true,
+    access_token: d.access_token,
+    access_token_expire_le: new Date(d.access_token_expire_in * 1000).toISOString(),
+    refresh_token: d.refresh_token,
+    refresh_token_expire_le: new Date(d.refresh_token_expire_in * 1000).toISOString(),
+    open_id: d.open_id ?? null,
+    seller_name: d.seller_name ?? null,
+    seller_base_region: d.seller_base_region ?? null,
+    mis_a_jour_le: new Date().toISOString(),
+  });
+  if (error) throw new Error(`Enregistrement du jeton TikTok : ${error.message}`);
+}
+
+/** Échange le code reçu sur la Redirect URL contre les jetons, puis récupère les boutiques. */
+export async function echangerCodeAutorisation(authCode: string) {
+  const { appKey, appSecret } = cles();
+  const d = await appelJeton('/api/v2/token/get', {
+    app_key: appKey,
+    app_secret: appSecret,
+    auth_code: authCode,
+    grant_type: 'authorized_code',
+  });
+  await enregistrerJeton(d);
+  await synchroniserBoutiques();
+  return d.seller_name ?? null;
+}
+
+/** Jeton valide (rafraîchi automatiquement s'il expire dans moins d'une heure). */
+export async function jetonValide(): Promise<string> {
+  const supabase = await creerClientSupabaseServeur();
+  const { data, error } = await supabase.from('tiktok_connexion').select('*').eq('id', true).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error('TikTok Shop pas encore autorisé : clique « Autoriser » sur la page TikTok — Analyse.');
+  if (new Date(data.access_token_expire_le).getTime() - Date.now() > 3600_000) return data.access_token;
+  if (new Date(data.refresh_token_expire_le).getTime() < Date.now()) {
+    throw new Error('Autorisation TikTok expirée : clique à nouveau « Autoriser ».');
+  }
+  const { appKey, appSecret } = cles();
+  const d = await appelJeton('/api/v2/token/refresh', {
+    app_key: appKey,
+    app_secret: appSecret,
+    refresh_token: data.refresh_token,
+    grant_type: 'refresh_token',
+  });
+  await enregistrerJeton(d);
+  return d.access_token;
+}
+
+export async function etatConnexion() {
+  const supabase = await creerClientSupabaseServeur();
+  const [{ data: c }, { data: boutiques }] = await Promise.all([
+    supabase
+      .from('tiktok_connexion')
+      .select('seller_name, seller_base_region, access_token_expire_le, refresh_token_expire_le, mis_a_jour_le')
+      .eq('id', true)
+      .maybeSingle(),
+    supabase.from('tiktok_boutiques').select('shop_id, nom, region, code'),
+  ]);
+  return {
+    clesPresentes: Boolean(process.env.TIKTOK_APP_KEY && process.env.TIKTOK_APP_SECRET),
+    connecte: Boolean(c),
+    vendeur: c?.seller_name ?? null,
+    region: c?.seller_base_region ?? null,
+    expireLe: c?.refresh_token_expire_le ?? null,
+    boutiques: boutiques ?? [],
+  };
+}
+
+// ---------- Appels API signés ----------
+
+type Methode = 'GET' | 'POST';
+
+export async function appelTikTok<T = any>(
+  methode: Methode,
+  chemin: string,
+  options: { query?: Record<string, string | number | undefined>; corps?: unknown; shopCipher?: string | null } = {},
+): Promise<T> {
+  const { appKey, appSecret } = cles();
+  const jeton = await jetonValide();
+  const params: Record<string, string> = { app_key: appKey, timestamp: String(Math.floor(Date.now() / 1000)) };
+  if (options.shopCipher) params.shop_cipher = options.shopCipher;
+  for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined && v !== '') params[k] = String(v);
+  const corps = options.corps === undefined ? '' : JSON.stringify(options.corps);
+  params.sign = signer(chemin, params, corps, appSecret);
+
+  // Petite relance sur limite de débit (429 / code 36009004) : l'import historique enchaîne les pages.
+  for (let essai = 0; essai < 4; essai++) {
+    const res = await fetch(`${TIKTOK_API}${chemin}?${new URLSearchParams(params)}`, {
+      method: methode,
+      headers: { 'content-type': 'application/json', 'x-tts-access-token': jeton },
+      body: methode === 'POST' ? corps || '{}' : undefined,
+      cache: 'no-store',
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 429 || json.code === 36009004) {
+      await new Promise((r) => setTimeout(r, 1500 * (essai + 1)));
+      continue;
+    }
+    if (!res.ok || json.code !== 0) {
+      throw new Error(`TikTok ${chemin} → ${json.code ?? res.status} : ${json.message ?? res.statusText}`);
+    }
+    return json.data as T;
+  }
+  throw new Error(`TikTok ${chemin} : limite de débit dépassée, réessaie dans une minute.`);
+}
+
+export async function synchroniserBoutiques() {
+  const data = await appelTikTok<{ shops: Array<Record<string, string>> }>('GET', '/authorization/202309/shops');
+  const supabase = await creerClientSupabaseServeur();
+  const lignes = (data.shops ?? []).map((s) => ({
+    shop_id: s.id,
+    shop_cipher: s.cipher,
+    nom: s.name ?? null,
+    region: s.region ?? null,
+    seller_type: s.seller_type ?? null,
+    code: s.code ?? null,
+    mis_a_jour_le: new Date().toISOString(),
+  }));
+  if (lignes.length) {
+    const { error } = await supabase.from('tiktok_boutiques').upsert(lignes);
+    if (error) throw new Error(error.message);
+  }
+  return lignes;
+}
+
+async function boutiques() {
+  const supabase = await creerClientSupabaseServeur();
+  const { data } = await supabase.from('tiktok_boutiques').select('shop_id, shop_cipher, region');
+  return data ?? [];
+}
+
+// ---------- Import de l'historique (lecture seule côté TikTok) ----------
+
+const num = (v: unknown) => (v === undefined || v === null || v === '' ? null : Number(v));
+const date = (s: unknown) => (s ? new Date(Number(s) * 1000).toISOString() : null);
+
+/** Importe une page de commandes (≤ 100) d'une boutique et renvoie le jeton de page suivante. */
+export async function importerPageCommandes(shopId: string, shopCipher: string, pageToken?: string, depuisUnix?: number) {
+  const data = await appelTikTok<{ orders?: any[]; next_page_token?: string; total_count?: number }>(
+    'POST',
+    '/order/202309/orders/search',
+    {
+      shopCipher,
+      query: { page_size: 100, page_token: pageToken, sort_field: 'create_time', sort_order: 'ASC' },
+      corps: depuisUnix ? { create_time_ge: depuisUnix } : {},
+    },
+  );
+  const lignes = (data.orders ?? []).map((o) => ({
+    order_id: o.id,
+    shop_id: shopId,
+    statut: o.status ?? null,
+    cree_le: date(o.create_time),
+    paye_le: date(o.paid_time),
+    devise: o.payment?.currency ?? null,
+    total: num(o.payment?.total_amount),
+    sous_total_produits: num(o.payment?.sub_total),
+    frais_livraison_client: num(o.payment?.shipping_fee),
+    remises_vendeur: num(o.payment?.seller_discount),
+    remises_plateforme: num(o.payment?.platform_discount),
+    pays: o.recipient_address?.region_code ?? null,
+    nb_articles: Array.isArray(o.line_items) ? o.line_items.length : null,
+    type_livraison: o.delivery_type ?? o.shipping_type ?? null,
+    brut: o,
+    importe_le: new Date().toISOString(),
+  }));
+  if (lignes.length) {
+    const supabase = await creerClientSupabaseServeur();
+    const { error } = await supabase.from('tiktok_commandes').upsert(lignes);
+    if (error) throw new Error(error.message);
+  }
+  return { importees: lignes.length, suivant: data.next_page_token || null, total: data.total_count ?? null };
+}
+
+/** Relevés financiers (paiements versés par TikTok) puis leurs transactions par commande :
+ * revenus, commissions, frais d'expédition facturés par TikTok, remboursements. */
+export async function importerFinances(shopCipher: string, depuisUnix: number) {
+  let pageToken: string | undefined;
+  let nbReleves = 0;
+  let nbTransactions = 0;
+  const supabase = await creerClientSupabaseServeur();
+  do {
+    const page = await appelTikTok<{ statements?: any[]; next_page_token?: string }>('GET', '/finance/202309/statements', {
+      shopCipher,
+      query: {
+        statement_time_ge: depuisUnix,
+        page_size: 100,
+        sort_field: 'statement_time',
+        sort_order: 'ASC',
+        page_token: pageToken,
+      },
+    });
+    for (const releve of page.statements ?? []) {
+      nbReleves++;
+      let tPage: string | undefined;
+      do {
+        const t = await appelTikTok<{ statement_transactions?: any[]; transactions?: any[]; next_page_token?: string }>(
+          'GET',
+          `/finance/202501/statements/${releve.id}/statement_transactions`,
+          { shopCipher, query: { page_size: 100, page_token: tPage, sort_field: 'order_create_time' } },
+        );
+        const liste = t.statement_transactions ?? t.transactions ?? [];
+        const lignes = liste.map((x: any) => ({
+          id: String(x.id ?? `${releve.id}-${x.order_id}-${x.type}`),
+          statement_id: String(releve.id),
+          order_id: x.order_id ?? null,
+          type: x.type ?? null,
+          date: date(x.order_create_time ?? releve.statement_time),
+          devise: x.currency ?? releve.currency ?? null,
+          montant_regle: num(x.settlement_amount),
+          revenu: num(x.revenue_amount),
+          frais: num(x.fee_tax_amount ?? x.fee_amount),
+          frais_expedition: num(x.shipping_cost_amount),
+          brut: x,
+          importe_le: new Date().toISOString(),
+        }));
+        if (lignes.length) {
+          const { error } = await supabase.from('tiktok_transactions').upsert(lignes);
+          if (error) throw new Error(error.message);
+        }
+        nbTransactions += lignes.length;
+        tPage = t.next_page_token || undefined;
+      } while (tPage);
+    }
+    pageToken = page.next_page_token || undefined;
+  } while (pageToken);
+  return { nbReleves, nbTransactions };
+}
+
+/** Import complet (toutes les boutiques autorisées) depuis `depuisUnix` (défaut : 2 ans). Lancé
+ * depuis le bouton « Importer l'historique » ; découpé par page pour tenir dans le temps max
+ * d'une fonction Vercel, l'appelant relance tant que `termine` est faux. */
+export async function importerHistorique(etat?: { shopIndex: number; pageToken: string | null; financesFaites: boolean }) {
+  const liste = await boutiques();
+  const depuis = Math.floor(Date.now() / 1000) - 2 * 365 * 86400;
+  const e = etat ?? { shopIndex: 0, pageToken: null, financesFaites: false };
+  const b = liste[e.shopIndex];
+  if (!b) return { termine: true, etat: e, message: 'Import terminé.' };
+
+  if (!e.financesFaites) {
+    const r = await importerPageCommandes(b.shop_id, b.shop_cipher, e.pageToken ?? undefined, depuis);
+    if (r.suivant) return { termine: false, etat: { ...e, pageToken: r.suivant }, message: `${r.importees} commandes importées…` };
+    const f = await importerFinances(b.shop_cipher, depuis);
+    return {
+      termine: false,
+      etat: { shopIndex: e.shopIndex, pageToken: null, financesFaites: true },
+      message: `${f.nbReleves} relevés, ${f.nbTransactions} transactions financières importés.`,
+    };
+  }
+  return { termine: false, etat: { shopIndex: e.shopIndex + 1, pageToken: null, financesFaites: false }, message: 'Boutique suivante…' };
+}
