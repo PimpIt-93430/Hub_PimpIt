@@ -13,6 +13,8 @@ const ACCUEIL = { href: '/', label: 'Tableau de bord', icone: '🏠' };
 // page) ne le voyait donc pas au premier coup d'œil comme un admin habitué à cliquer dessus —
 // toujours visible en haut évite ce piège, pour tout le monde de la même façon.
 const COMMANDES_SHOPIFY = { href: '/commandes-shopify', label: 'Commandes Shopify', icone: '🛒' };
+// Assistant (2026-12-11, objectif « l'assistant qui fait tout ») : ce qu'il prépare attend ici ta validation.
+const ASSISTANT = { href: '/assistant', label: 'Assistant — À valider', icone: '🤖' };
 
 /** Menu en catégories par pôle d'activité (cf. discussion 2026-08-27, réorganisé le 2026-08-28 :
  * Logistique = commandes uniquement, Pop up = tout ce qui concerne les lieux de vente) plutôt qu'un
@@ -120,7 +122,7 @@ export default async function HubLayout({ children }: { children: React.ReactNod
           ];
   // Pas de "Tableau de bord" ni "Commandes Shopify" pour un comptable (ni pour le rôle 'chiffres') :
   // le middleware le renverrait de toute façon ailleurs, autant ne pas afficher des liens morts.
-  const epingles = estComptable || estChiffres ? [] : [ACCUEIL, COMMANDES_SHOPIFY];
+  const epingles = estComptable || estChiffres ? [] : estAdmin ? [ACCUEIL, ASSISTANT, COMMANDES_SHOPIFY] : [ACCUEIL, COMMANDES_SHOPIFY];
 
   const nomAffiche = profil?.nom_complet ?? profil?.email ?? '';
   const initiale = (profil?.nom_complet || profil?.email || '?').slice(0, 1).toUpperCase();
