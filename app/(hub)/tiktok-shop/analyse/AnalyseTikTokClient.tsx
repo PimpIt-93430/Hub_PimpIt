@@ -109,9 +109,23 @@ export function AnalyseTikTokClient({ etat, analyse }: { etat: Etat; analyse: An
  * carte relevée sur Qonto, envoi et pin's estimés) ; 3) ce qu'il te reste. Au total ou pour un mois.
  * ---------------------------------------------------------------------------------------------- */
 
-type Hypotheses = { envoiParColis: number; coutParArticle: number; emballageParColis: number; tauxTva: number };
-const HYPOTHESES_DEFAUT: Hypotheses = { envoiParColis: 1.8, coutParArticle: 0.25, emballageParColis: 0.13, tauxTva: 20 };
-const CLE_HYPOTHESES = 'tiktok-analyse-hypotheses-ht';
+type Hypotheses = {
+  envoiParColis: number;
+  coutParArticle: number;
+  emballageParColis: number;
+  lettreParColis: number;
+  pochonParColis: number;
+  tauxTva: number;
+};
+const HYPOTHESES_DEFAUT: Hypotheses = {
+  envoiParColis: 1.8,
+  coutParArticle: 0.15,
+  emballageParColis: 0.13,
+  lettreParColis: 0.1,
+  pochonParColis: 0.05,
+  tauxTva: 20,
+};
+const CLE_HYPOTHESES = 'tiktok-analyse-hypotheses-v3';
 
 const eur2 = (n: number) => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2 });
 const nomMois = (m: string) => {
@@ -134,7 +148,7 @@ function somme(lignes: LigneMois[]): LigneMois {
 function calcul(m: LigneMois, h: Hypotheses) {
   const valides = m.commandes - m.annulees;
   const envoi = valides * h.envoiParColis;
-  const produits = m.articles * h.coutParArticle + valides * h.emballageParColis;
+  const produits = m.articles * h.coutParArticle + valides * (h.emballageParColis + h.lettreParColis + h.pochonParColis);
   // Tout est ramené en HT (demandes du 2026-12-11). TikTok ne retient aucune TVA : celle comprise
   // dans ce que tu encaisses pour la vente (produits, port client, port et promos financés par TikTok)
   // est à reverser. La pub TikTok payée par carte est TTC : on garde son HT, sa TVA se récupère.
@@ -273,9 +287,9 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
           />
           <Ligne libelle="Envoi des colis HT (estimation)" montant={-envoi} aide={`${valides.toLocaleString('fr-FR')} colis × ${eur2(h.envoiParColis)}`} />
           <Ligne
-            libelle="Pin's + emballage HT (estimation)"
+            libelle="Pin's, enveloppe, lettre, pochon HT (estimation)"
             montant={-produits}
-            aide={`${m.articles.toLocaleString('fr-FR')} articles × ${eur2(h.coutParArticle)} + colis × ${eur2(h.emballageParColis)}`}
+            aide={`${m.articles.toLocaleString('fr-FR')} pin's × ${eur2(h.coutParArticle)} + ${valides.toLocaleString('fr-FR')} colis × ${eur2(h.emballageParColis + h.lettreParColis + h.pochonParColis)}`}
           />
           <Ligne
             libelle="TVA à reverser sur tes ventes"
@@ -290,7 +304,9 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
               [
                 ['envoiParColis', 'Envoi par colis'],
                 ['coutParArticle', "Coût d'un pin's"],
-                ['emballageParColis', 'Emballage par colis'],
+                ['emballageParColis', 'Enveloppe par colis'],
+                ['lettreParColis', 'Lettre par colis'],
+                ['pochonParColis', 'Pochon par colis'],
                 ['tauxTva', 'Taux de TVA (%)'],
               ] as const
             ).map(([k, l]) => (
