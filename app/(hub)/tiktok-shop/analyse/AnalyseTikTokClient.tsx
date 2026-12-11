@@ -110,8 +110,8 @@ export function AnalyseTikTokClient({ etat, analyse }: { etat: Etat; analyse: An
  * ---------------------------------------------------------------------------------------------- */
 
 type Hypotheses = { envoiParColis: number; coutParArticle: number; emballageParColis: number; tauxTva: number };
-const HYPOTHESES_DEFAUT: Hypotheses = { envoiParColis: 1.7, coutParArticle: 0.25, emballageParColis: 0.13, tauxTva: 20 };
-const CLE_HYPOTHESES = 'tiktok-analyse-hypotheses';
+const HYPOTHESES_DEFAUT: Hypotheses = { envoiParColis: 1.8, coutParArticle: 0.25, emballageParColis: 0.13, tauxTva: 20 };
+const CLE_HYPOTHESES = 'tiktok-analyse-hypotheses-ht';
 
 const eur2 = (n: number) => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2 });
 const nomMois = (m: string) => {
@@ -135,16 +135,17 @@ function calcul(m: LigneMois, h: Hypotheses) {
   const valides = m.commandes - m.annulees;
   const envoi = valides * h.envoiParColis;
   const produits = m.articles * h.coutParArticle + valides * h.emballageParColis;
-  // TVA (demande du 2026-12-11) : TikTok ne retient aucune TVA, tu la dois sur tout ce que tu
-  // encaisses pour la vente (produits, port client, port et promos financés par TikTok), montants TTC.
-  // Tu récupères celle de l'envoi et des pin's (coûts saisis TTC). Frais et pub TikTok : facturés
-  // depuis l'Irlande en autoliquidation, sans effet sur la TVA à payer.
-  const k = h.tauxTva / (100 + h.tauxTva);
-  const tvaVentes = (m.revenu + m.port_client + m.port_tiktok) * k;
-  const tvaRecup = (envoi + produits) * k;
-  const aCote = m.pub_carte + envoi + produits + tvaVentes - tvaRecup;
+  // Tout est ramené en HT (demandes du 2026-12-11). TikTok ne retient aucune TVA : celle comprise
+  // dans ce que tu encaisses pour la vente (produits, port client, port et promos financés par TikTok)
+  // est à reverser. La pub TikTok payée par carte est TTC : on garde son HT, sa TVA se récupère.
+  // Envoi (1,80 € HT) et pin's sont saisis HT : leur TVA se récupère, elle ne coûte rien.
+  const t = h.tauxTva / 100;
+  const tvaVentes = ((m.revenu + m.port_client + m.port_tiktok) * t) / (1 + t);
+  const pubHT = m.pub_carte / (1 + t);
+  const tvaRecup = m.pub_carte - pubHT + (envoi + produits) * t;
+  const aCote = pubHT + envoi + produits + tvaVentes;
   const reste = m.verse - aCote;
-  return { valides, envoi, produits, tvaVentes, tvaRecup, aCote, reste };
+  return { valides, envoi, produits, tvaVentes, tvaRecup, pubHT, aCote, reste };
 }
 
 function Ligne({ libelle, montant, aide, fort, ton }: { libelle: string; montant: number; aide?: string; fort?: boolean; ton?: 'vert' | 'rouge' }) {
@@ -184,7 +185,7 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
 
   const mois = analyse.parMois;
   const m = periode === 'tout' ? somme(mois) : (mois.find((x) => x.mois === periode) ?? somme([]));
-  const { valides, envoi, produits, tvaVentes, tvaRecup, aCote, reste } = calcul(m, h);
+  const { valides, envoi, produits, tvaVentes, tvaRecup, pubHT, aCote, reste } = calcul(m, h);
 
   const autresVentes = m.revenu - (m.ventes_brutes + m.remboursements + m.reductions_vendeur);
   const etiquettes = m.port_net - m.port_client - m.port_tiktok;
@@ -260,19 +261,19 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
         {/* 2. À côté */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 text-sm">
           <h2 className="font-semibold text-slate-800">2. Ce que tu as payé à côté</h2>
-          <p className="mb-3 text-xs text-slate-400">Hors TikTok : ta carte, tes envois, ta marchandise, la TVA.</p>
+          <p className="mb-3 text-xs text-slate-400">Hors TikTok, tout en HT : ta carte, tes envois, ta marchandise, la TVA sur tes ventes.</p>
           <Ligne
-            libelle="Pub TikTok payée par carte"
-            montant={-m.pub_carte}
+            libelle="Pub TikTok (GMV Max) payée par carte, HT"
+            montant={-pubHT}
             aide={
               analyse.pubMajLe
-                ? `relevée sur Qonto le ${new Date(analyse.pubMajLe).toLocaleDateString('fr-FR')}`
+                ? `${eur(m.pub_carte)} TTC relevés sur Qonto, TVA de ${eur(m.pub_carte - pubHT)} récupérée`
                 : 'pas encore relevée : clique « Mettre à jour l’historique »'
             }
           />
-          <Ligne libelle="Envoi des colis (estimation)" montant={-envoi} aide={`${valides.toLocaleString('fr-FR')} colis × ${eur2(h.envoiParColis)}`} />
+          <Ligne libelle="Envoi des colis HT (estimation)" montant={-envoi} aide={`${valides.toLocaleString('fr-FR')} colis × ${eur2(h.envoiParColis)}`} />
           <Ligne
-            libelle="Pin's + emballage (estimation)"
+            libelle="Pin's + emballage HT (estimation)"
             montant={-produits}
             aide={`${m.articles.toLocaleString('fr-FR')} articles × ${eur2(h.coutParArticle)} + colis × ${eur2(h.emballageParColis)}`}
           />
@@ -281,11 +282,10 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
             montant={-tvaVentes}
             aide={`${h.tauxTva} % inclus dans ${eur(m.revenu + m.port_client + m.port_tiktok)} encaissés (produits + port)`}
           />
-          <Ligne libelle="TVA récupérée sur envoi et pin's" montant={tvaRecup} aide="si tes coûts ci-dessous sont TTC" />
           <Ligne libelle="= Total payé à côté" montant={-aCote} fort ton="rouge" />
 
           <div className="mt-4 rounded-xl bg-slate-50 p-3">
-            <p className="mb-2 text-xs font-semibold text-slate-500">Tes coûts TTC (modifiables, gardés sur cet ordi)</p>
+            <p className="mb-2 text-xs font-semibold text-slate-500">Tes coûts HT (modifiables, gardés sur cet ordi)</p>
             {(
               [
                 ['envoiParColis', 'Envoi par colis'],
@@ -317,7 +317,7 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
           <h2 className="font-semibold text-slate-800">3. Ce qu&apos;il te reste</h2>
           <p className="mb-3 text-xs text-slate-400">Hors taxe, avant tes autres charges (loyer, salaires, abonnements, impôt sur les bénéfices…).</p>
           <Ligne libelle="Versé par TikTok" montant={m.verse} />
-          <Ligne libelle="Payé à côté (dont TVA)" montant={-aCote} />
+          <Ligne libelle="Payé à côté (HT + TVA des ventes)" montant={-aCote} />
           <Ligne libelle="= Il te reste" montant={reste} fort ton={reste >= 0 ? 'vert' : 'rouge'} />
           <div className="mt-4 grid grid-cols-2 gap-2 text-center">
             <Mini titre="par commande" valeur={eur2(parCmd(reste))} />
@@ -325,7 +325,7 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
             <Mini titre="pub / GMV" valeur={m.ventes_brutes ? pct(m.pub_carte / m.ventes_brutes) : '—'} />
             <Mini titre="frais TikTok / GMV" valeur={m.ventes_brutes ? pct(Math.abs(m.frais) / m.ventes_brutes) : '—'} />
             <Mini titre="remboursé / GMV" valeur={m.ventes_brutes ? pct(Math.abs(m.remboursements) / m.ventes_brutes) : '—'} />
-            <Mini titre="TVA nette / GMV" valeur={m.ventes_brutes ? pct((tvaVentes - tvaRecup) / m.ventes_brutes) : '—'} />
+            <Mini titre="TVA nette à payer" valeur={eur(tvaVentes - tvaRecup)} />
             <Mini titre="annulations" valeur={m.commandes ? pct(m.annulees / m.commandes) : '—'} />
           </div>
           <p className="mt-4 text-xs text-slate-400">
@@ -349,9 +349,9 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
                 <th>Remboursé</th>
                 <th>Frais TikTok</th>
                 <th>Versé</th>
-                <th>Pub carte</th>
-                <th>Envoi + pin&apos;s</th>
-                <th>TVA nette</th>
+                <th>Pub HT</th>
+                <th>Envoi + pin&apos;s HT</th>
+                <th>TVA ventes</th>
                 <th>Il reste</th>
                 <th>/ commande</th>
               </tr>
@@ -371,9 +371,9 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
                     <td className="text-red-600">{eur(x.remboursements)}</td>
                     <td className="text-red-600">{eur(x.frais)}</td>
                     <td className="font-semibold">{eur(x.verse)}</td>
-                    <td className="text-red-600">{eur(-x.pub_carte)}</td>
+                    <td className="text-red-600">{eur(-c.pubHT)}</td>
                     <td className="text-red-600">{eur(-(c.envoi + c.produits))}</td>
-                    <td className="text-red-600">{eur(-(c.tvaVentes - c.tvaRecup))}</td>
+                    <td className="text-red-600">{eur(-c.tvaVentes)}</td>
                     <td className={`font-bold ${c.reste >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{eur(c.reste)}</td>
                     <td className="text-slate-500">{eur2(c.valides ? c.reste / c.valides : 0)}</td>
                   </tr>
