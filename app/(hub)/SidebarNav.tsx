@@ -8,11 +8,15 @@ export interface LienNav {
   href: string;
   label: string;
   icone: string;
+  /** Réservé à l'admin : caché aux autres rôles dans le menu. */
+  admin?: boolean;
 }
 
-export type CouleurNav = 'indigo' | 'sky' | 'violet' | 'emerald' | 'amber';
+export type CouleurNav = 'indigo' | 'sky' | 'violet' | 'emerald' | 'amber' | 'pink';
 
 export interface CategorieNav {
+  /** Identifiant stable (règles de rôle), indépendant du titre affiché. */
+  id: string;
   titre: string;
   icone: string;
   couleur: CouleurNav;
@@ -28,6 +32,7 @@ const CLASSES_CHIP: Record<CouleurNav, string> = {
   violet: 'bg-violet-500/15 text-violet-300',
   emerald: 'bg-emerald-500/15 text-emerald-300',
   amber: 'bg-amber-500/15 text-amber-300',
+  pink: 'bg-pink-500/15 text-pink-300',
 };
 
 function EstActif(href: string, pathname: string): boolean {
@@ -45,6 +50,16 @@ export function SidebarNav({ epingles, categories }: { epingles: LienNav[]; cate
     () => new Set(categories.map((c, i) => (c.liens.some((l) => EstActif(l.href, pathname)) ? i : -1)).filter((i) => i >= 0)),
   );
 
+  // Recherche (refonte 2026-12-11) : avec 30+ pages, taper 2-3 lettres affiche directement les liens.
+  const [recherche, setRecherche] = useState('');
+  const normaliser = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const q = normaliser(recherche.trim());
+  const trouves = q
+    ? [...epingles, ...categories.flatMap((c) => c.liens.map((l) => ({ ...l, label: `${l.label}`, cat: c.titre })))].filter(
+        (l) => normaliser(l.label).includes(q) || normaliser('cat' in l ? String(l.cat) : '').includes(q),
+      )
+    : [];
+
   const basculer = (i: number) => {
     setOuvertes((s) => {
       const suivant = new Set(s);
@@ -56,6 +71,30 @@ export function SidebarNav({ epingles, categories }: { epingles: LienNav[]; cate
 
   return (
     <nav className="flex flex-1 flex-col gap-1 overflow-y-auto">
+      <input
+        value={recherche}
+        onChange={(e) => setRecherche(e.target.value)}
+        placeholder="Rechercher une page…"
+        className="mb-2 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+      />
+      {q ? (
+        <div className="flex flex-col gap-0.5">
+          {trouves.length === 0 && <p className="px-2.5 py-2 text-xs text-slate-500">Aucune page.</p>}
+          {trouves.map((lien) => (
+            <Link
+              key={lien.href}
+              href={lien.href}
+              onClick={() => setRecherche('')}
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-slate-300 hover:bg-white/5 hover:text-white"
+            >
+              <span className="w-5 text-center">{lien.icone}</span>
+              <span className="flex-1">{lien.label}</span>
+              {'cat' in lien && <span className="text-[10px] text-slate-500">{String(lien.cat)}</span>}
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <>
       {epingles.map((lien) => {
         const actif = EstActif(lien.href, pathname);
         return (
@@ -78,7 +117,7 @@ export function SidebarNav({ epingles, categories }: { epingles: LienNav[]; cate
       {categories.map((cat, i) => {
         const ouverte = ouvertes.has(i);
         return (
-          <div key={cat.titre} className="flex flex-col">
+          <div key={cat.id} className="flex flex-col">
             <button
               onClick={() => basculer(i)}
               className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-sm font-semibold text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
@@ -111,6 +150,8 @@ export function SidebarNav({ epingles, categories }: { epingles: LienNav[]; cate
           </div>
         );
       })}
+        </>
+      )}
     </nav>
   );
 }
