@@ -37,7 +37,10 @@ export async function middleware(request: NextRequest) {
   // désinscription des mails sont ouverts aux visiteurs — ils passent par des fonctions SQL qui ne
   // renvoient rien de sensible (migration 0153).
   const surPageMailsPublique =
-    request.nextUrl.pathname.startsWith('/api/mails/') || request.nextUrl.pathname.startsWith('/desinscription');
+    request.nextUrl.pathname.startsWith('/api/mails/') ||
+    request.nextUrl.pathname.startsWith('/desinscription') ||
+    // Tâches planifiées : pas de session, protégées par CRON_SECRET (cf. app/api/taches-auto).
+    request.nextUrl.pathname.startsWith('/api/taches-auto');
 
   if (!user && !surPageConnexion && !surPageRevendeurs && !surPageMailsPublique) {
     const url = request.nextUrl.clone();
