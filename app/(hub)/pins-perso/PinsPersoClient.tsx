@@ -16,6 +16,7 @@ export function PinsPersoClient({ pins }: { pins: PinPerso[] }) {
   const [filtre, setFiltre] = useState<'a_imprimer' | 'imprimes' | 'tous'>('a_imprimer');
   const [enCours, startTransition] = useTransition();
   const [erreur, setErreur] = useState<string | null>(null);
+  const [pdfEnCours, setPdfEnCours] = useState(false);
 
   const visibles = useMemo(
     () =>
@@ -41,6 +42,36 @@ export function PinsPersoClient({ pins }: { pins: PinPerso[] }) {
     visibles.forEach((p) => window.open(p.imageUrl, '_blank', 'noopener'));
   }
 
+  /** PDF prêt à imprimer (même mise en page que le design Canva « Pin's perso ») des photos
+   * affichées, avec le numéro de commande à côté de chaque pin's — cf. lib/pins-perso-pdf.ts. */
+  async function genererPdf() {
+    setErreur(null);
+    setPdfEnCours(true);
+    const fenetre = window.open('', '_blank'); // ouverte tout de suite, sinon bloquée comme pop-up
+    try {
+      const totaux = new Map<string, number>();
+      visibles.forEach((p) => totaux.set(p.commandeNom, (totaux.get(p.commandeNom) ?? 0) + 1));
+      const rangs = new Map<string, number>();
+      const corps = visibles.map((p) => {
+        const rang = (rangs.get(p.commandeNom) ?? 0) + 1;
+        rangs.set(p.commandeNom, rang);
+        return { imageUrl: p.imageUrl, commandeNom: p.commandeNom, rang, total: totaux.get(p.commandeNom) };
+      });
+      // Généré dans le navigateur : pas de limite de taille serveur, et le navigateur décode tous
+      // les formats de photo (cf. lib/pins-perso-pdf.ts).
+      const { genererPdfPinsPerso } = await import('@/lib/pins-perso-pdf');
+      const octets = await genererPdfPinsPerso(corps);
+      const url = URL.createObjectURL(new Blob([octets as BlobPart], { type: 'application/pdf' }));
+      if (fenetre) fenetre.location.href = url;
+      else window.open(url, '_blank');
+    } catch (e) {
+      fenetre?.close();
+      setErreur(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPdfEnCours(false);
+    }
+  }
+
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -62,9 +93,18 @@ export function PinsPersoClient({ pins }: { pins: PinPerso[] }) {
           </button>
         ))}
         {visibles.length > 0 && (
-          <button onClick={toutOuvrir} className="ml-auto rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white">
-            Ouvrir les {visibles.length} photos
-          </button>
+          <>
+            <button
+              onClick={genererPdf}
+              disabled={pdfEnCours}
+              className="ml-auto rounded-lg bg-pink-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {pdfEnCours ? 'PDF en cours…' : `PDF à imprimer (${visibles.length})`}
+            </button>
+            <button onClick={toutOuvrir} className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white">
+              Ouvrir les {visibles.length} photos
+            </button>
+          </>
         )}
       </div>
 
