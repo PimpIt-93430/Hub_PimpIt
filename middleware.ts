@@ -33,8 +33,13 @@ export async function middleware(request: NextRequest) {
   // "Espace Revendeur" — jamais derrière /login, accessible sans compte, aussi bien pour un
   // revendeur que pour un admin qui la prévisualise (pas de redirection dans un sens ni l'autre).
   const surPageRevendeurs = request.nextUrl.pathname.startsWith('/revendeurs');
+  // Mails maison (2026-12-11, remplace Brevo) : l'inscription depuis le pop-up du site et le lien de
+  // désinscription des mails sont ouverts aux visiteurs — ils passent par des fonctions SQL qui ne
+  // renvoient rien de sensible (migration 0153).
+  const surPageMailsPublique =
+    request.nextUrl.pathname.startsWith('/api/mails/') || request.nextUrl.pathname.startsWith('/desinscription');
 
-  if (!user && !surPageConnexion && !surPageRevendeurs) {
+  if (!user && !surPageConnexion && !surPageRevendeurs && !surPageMailsPublique) {
     const url = request.nextUrl.clone();
     url.pathname = '/login';
     return NextResponse.redirect(url);
@@ -54,7 +59,7 @@ export async function middleware(request: NextRequest) {
   // Même principe pour le droit "voir les chiffres de tous les pop-ups" (migration 0128) : Ventes +
   // Profil seulement — sauf si la personne est aussi de l'équipe du local (rôle 'local', qui garde
   // ses pages habituelles, cf. lib/roles.ts).
-  if (user && !surPageConnexion && !surPageRevendeurs) {
+  if (user && !surPageConnexion && !surPageRevendeurs && !surPageMailsPublique) {
     const chemin = request.nextUrl.pathname;
     if (!chemin.startsWith('/profil')) {
       const { data: profil } = await supabase
