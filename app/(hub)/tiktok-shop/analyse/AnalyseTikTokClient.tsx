@@ -115,6 +115,8 @@ type Hypotheses = {
   emballageParColis: number;
   lettreParColis: number;
   pochonParColis: number;
+  coutCrocs: number;
+  coutFourrure: number;
   tauxTva: number;
 };
 const HYPOTHESES_DEFAUT: Hypotheses = {
@@ -123,9 +125,11 @@ const HYPOTHESES_DEFAUT: Hypotheses = {
   emballageParColis: 0.13,
   lettreParColis: 0.1,
   pochonParColis: 0.05,
+  coutCrocs: 20,
+  coutFourrure: 2,
   tauxTva: 20,
 };
-const CLE_HYPOTHESES = 'tiktok-analyse-hypotheses-v3';
+const CLE_HYPOTHESES = 'tiktok-analyse-hypotheses-v4';
 
 const eur2 = (n: number) => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2 });
 const nomMois = (m: string) => {
@@ -136,7 +140,7 @@ const nomMois = (m: string) => {
 const CHAMPS: (keyof LigneMois)[] = [
   'commandes', 'annulees', 'articles', 'paye_clients', 'ventes_brutes', 'remboursements', 'reductions_vendeur',
   'port_client', 'port_tiktok', 'port_net', 'frais', 'commission', 'promo_smart', 'affilies', 'pub_gmv_max',
-  'revenu', 'verse', 'pub_carte',
+  'revenu', 'verse', 'pub_carte', 'pins_unite', 'packs', 'pins_packs', 'crocs', 'fourrures',
 ];
 
 function somme(lignes: LigneMois[]): LigneMois {
@@ -148,7 +152,19 @@ function somme(lignes: LigneMois[]): LigneMois {
 function calcul(m: LigneMois, h: Hypotheses) {
   const valides = m.commandes - m.annulees;
   const envoi = valides * h.envoiParColis;
-  const produits = m.articles * h.coutParArticle + valides * (h.emballageParColis + h.lettreParColis + h.pochonParColis);
+  const nb = (n: number) => n.toLocaleString('fr-FR');
+  // Une ligne par coût de marchandise (demande du 2026-12-11 : « fais des lignes pour tout »). Les pin's
+  // des packs sont comptés d'après le nom du pack (migration 0149).
+  const lignesCouts = [
+    { libelle: "Pin's vendus à l'unité", montant: m.pins_unite * h.coutParArticle, aide: `${nb(m.pins_unite)} × ${eur2(h.coutParArticle)}` },
+    { libelle: "Pin's dans les packs", montant: m.pins_packs * h.coutParArticle, aide: `${nb(m.packs)} packs = ${nb(m.pins_packs)} pin's × ${eur2(h.coutParArticle)}` },
+    { libelle: 'Paires de Crocs', montant: m.crocs * h.coutCrocs, aide: `${nb(m.crocs)} × ${eur2(h.coutCrocs)}` },
+    { libelle: 'Fourrures', montant: m.fourrures * h.coutFourrure, aide: `${nb(m.fourrures)} × ${eur2(h.coutFourrure)}` },
+    { libelle: 'Enveloppes', montant: valides * h.emballageParColis, aide: `${nb(valides)} colis × ${eur2(h.emballageParColis)}` },
+    { libelle: 'Lettres', montant: valides * h.lettreParColis, aide: `${nb(valides)} colis × ${eur2(h.lettreParColis)}` },
+    { libelle: 'Pochons', montant: valides * h.pochonParColis, aide: `${nb(valides)} colis × ${eur2(h.pochonParColis)}` },
+  ];
+  const produits = lignesCouts.reduce((t, l) => t + l.montant, 0);
   // Tout est ramené en HT (demandes du 2026-12-11). TikTok ne retient aucune TVA : celle comprise
   // dans ce que tu encaisses pour la vente (produits, port client, port et promos financés par TikTok)
   // est à reverser. La pub TikTok payée par carte est TTC : on garde son HT, sa TVA se récupère.
@@ -159,7 +175,7 @@ function calcul(m: LigneMois, h: Hypotheses) {
   const tvaRecup = m.pub_carte - pubHT + (envoi + produits) * t;
   const aCote = pubHT + envoi + produits + tvaVentes;
   const reste = m.verse - aCote;
-  return { valides, envoi, produits, tvaVentes, tvaRecup, pubHT, aCote, reste };
+  return { valides, envoi, produits, lignesCouts, tvaVentes, tvaRecup, pubHT, aCote, reste };
 }
 
 function Ligne({ libelle, montant, aide, fort, ton }: { libelle: string; montant: number; aide?: string; fort?: boolean; ton?: 'vert' | 'rouge' }) {
@@ -199,7 +215,7 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
 
   const mois = analyse.parMois;
   const m = periode === 'tout' ? somme(mois) : (mois.find((x) => x.mois === periode) ?? somme([]));
-  const { valides, envoi, produits, tvaVentes, tvaRecup, pubHT, aCote, reste } = calcul(m, h);
+  const { valides, envoi, lignesCouts, tvaVentes, tvaRecup, pubHT, aCote, reste } = calcul(m, h);
 
   const autresVentes = m.revenu - (m.ventes_brutes + m.remboursements + m.reductions_vendeur);
   const etiquettes = m.port_net - m.port_client - m.port_tiktok;
@@ -286,11 +302,11 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
             }
           />
           <Ligne libelle="Envoi des colis HT (estimation)" montant={-envoi} aide={`${valides.toLocaleString('fr-FR')} colis × ${eur2(h.envoiParColis)}`} />
-          <Ligne
-            libelle="Pin's, enveloppe, lettre, pochon HT (estimation)"
-            montant={-produits}
-            aide={`${m.articles.toLocaleString('fr-FR')} pin's × ${eur2(h.coutParArticle)} + ${valides.toLocaleString('fr-FR')} colis × ${eur2(h.emballageParColis + h.lettreParColis + h.pochonParColis)}`}
-          />
+          {lignesCouts
+            .filter((l) => l.montant >= 0.5)
+            .map((l) => (
+              <Ligne key={l.libelle} libelle={`${l.libelle} HT`} montant={-l.montant} aide={l.aide} />
+            ))}
           <Ligne
             libelle="TVA à reverser sur tes ventes"
             montant={-tvaVentes}
@@ -307,7 +323,9 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
                 ['emballageParColis', 'Enveloppe par colis'],
                 ['lettreParColis', 'Lettre par colis'],
                 ['pochonParColis', 'Pochon par colis'],
-                ['tauxTva', 'Taux de TVA (%)'],
+                ['coutCrocs', 'Paire de Crocs'],
+                ['coutFourrure', 'Fourrure'],
+                ['tauxTva', 'Taux de TVA'],
               ] as const
             ).map(([k, l]) => (
               <label key={`${k}-${version}`} className="flex items-center justify-between gap-2 py-0.5 text-xs text-slate-600">
@@ -321,7 +339,7 @@ function Resultat({ analyse }: { analyse: AnalyseTikTok }) {
                     onChange={(e) => changer(k, e.target.value)}
                     className="w-20 rounded border border-slate-300 px-2 py-1 text-right tabular-nums"
                   />{' '}
-                  €
+                  {k === 'tauxTva' ? '%' : '€'}
                 </span>
               </label>
             ))}

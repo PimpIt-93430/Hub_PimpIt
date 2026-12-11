@@ -21,6 +21,11 @@ export type LigneMois = {
   commandes: number;
   annulees: number;
   articles: number;
+  pins_unite: number; // pin's vendus à l'unité
+  packs: number;
+  pins_packs: number; // pin's contenus dans les packs (nombre lu dans le nom)
+  crocs: number; // paires de Crocs
+  fourrures: number;
   paye_clients: number; // total des commandes non annulées (date de commande)
   ventes_brutes: number; // GMV : produits au prix affiché
   remboursements: number;
