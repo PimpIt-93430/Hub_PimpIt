@@ -73,6 +73,21 @@ export async function chargerPinsPerso(): Promise<PinPerso[]> {
   return resultat;
 }
 
+/** Marque d'un coup comme imprimées toutes les photos mises dans le PDF (demande du 2026-12-11 :
+ * une fois le PDF sorti, c'est fait ; le prochain PDF ne doit contenir que les nouvelles photos).
+ * Upsert : réimprimer une photo déjà marquée ne change rien. */
+export async function marquerImprimesAction(pins: { imageUrl: string; shopifyId: number; commandeNom: string }[]) {
+  await exigerAccesEcriture();
+  if (pins.length === 0) return;
+  const supabase = await creerClientSupabaseServeur();
+  const { error } = await supabase.from('pins_perso_impressions').upsert(
+    pins.map((p) => ({ image_url: p.imageUrl, shopify_id: p.shopifyId, commande_nom: p.commandeNom })),
+    { onConflict: 'image_url', ignoreDuplicates: true },
+  );
+  if (error) throw new Error(error.message);
+  revalidatePath('/pins-perso');
+}
+
 export async function marquerImprimeAction(imageUrl: string, shopifyId: number, commandeNom: string, imprime: boolean) {
   await exigerAccesEcriture();
   const supabase = await creerClientSupabaseServeur();

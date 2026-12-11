@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from 'react';
 
-import { marquerImprimeAction, type PinPerso } from './actions';
+import { marquerImprimeAction, marquerImprimesAction, type PinPerso } from './actions';
 
 function dateCourte(iso: string) {
   return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
@@ -49,14 +49,21 @@ export function PinsPersoClient({ pins }: { pins: PinPerso[] }) {
     setPdfEnCours(true);
     const fenetre = window.open('', '_blank'); // ouverte tout de suite, sinon bloquée comme pop-up
     try {
+      // « 2/5 » : rang de la photo parmi TOUTES les photos de la commande (pas seulement celles du
+      // PDF), pour qu'une commande imprimée en deux fois reste lisible.
       const totaux = new Map<string, number>();
-      visibles.forEach((p) => totaux.set(p.commandeNom, (totaux.get(p.commandeNom) ?? 0) + 1));
-      const rangs = new Map<string, number>();
-      const corps = visibles.map((p) => {
-        const rang = (rangs.get(p.commandeNom) ?? 0) + 1;
-        rangs.set(p.commandeNom, rang);
-        return { imageUrl: p.imageUrl, commandeNom: p.commandeNom, rang, total: totaux.get(p.commandeNom) };
+      const rangParPhoto = new Map<string, number>();
+      pins.forEach((p) => {
+        const n = (totaux.get(p.commandeNom) ?? 0) + 1;
+        totaux.set(p.commandeNom, n);
+        rangParPhoto.set(p.imageUrl, n);
       });
+      const corps = visibles.map((p) => ({
+        imageUrl: p.imageUrl,
+        commandeNom: p.commandeNom,
+        rang: rangParPhoto.get(p.imageUrl),
+        total: totaux.get(p.commandeNom),
+      }));
       // Généré dans le navigateur : pas de limite de taille serveur, et le navigateur décode tous
       // les formats de photo (cf. lib/pins-perso-pdf.ts).
       const { genererPdfPinsPerso } = await import('@/lib/pins-perso-pdf');
@@ -64,6 +71,14 @@ export function PinsPersoClient({ pins }: { pins: PinPerso[] }) {
       const url = URL.createObjectURL(new Blob([octets as BlobPart], { type: 'application/pdf' }));
       if (fenetre) fenetre.location.href = url;
       else window.open(url, '_blank');
+      // Le PDF est sorti : ces photos passent en « imprimé », le prochain PDF ne contiendra que les
+      // nouvelles. Une photo ratée se remet « à imprimer » en recliquant sur « ✓ Imprimé ».
+      const nouveaux = visibles.filter((p) => !p.imprimeLe);
+      if (nouveaux.length > 0) {
+        await marquerImprimesAction(
+          nouveaux.map((p) => ({ imageUrl: p.imageUrl, shopifyId: p.shopifyId, commandeNom: p.commandeNom })),
+        );
+      }
     } catch (e) {
       fenetre?.close();
       setErreur(e instanceof Error ? e.message : String(e));
