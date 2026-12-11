@@ -233,6 +233,24 @@ export async function importerPageCommandes(shopId: string, shopCipher: string, 
     const supabase = await creerClientSupabaseServeur();
     const { error } = await supabase.from('tiktok_commandes').upsert(lignes);
     if (error) throw new Error(error.message);
+    // Articles à plat (migration 0147) : la page Analyse les additionne dans la base au lieu de
+    // relire le JSON complet de chaque commande (trop lent, > 8 s).
+    const articles = (data.orders ?? []).flatMap((o) =>
+      ((o.line_items ?? []) as any[]).map((li, i) => ({
+        order_id: o.id,
+        rang: i + 1,
+        sku_id: li.sku_id ?? null,
+        produit: li.product_name ?? null,
+        variante: li.sku_name || null,
+        seller_sku: li.seller_sku || null,
+        prix: num(li.sale_price),
+        quantite: num(li.quantity) ?? 1,
+      })),
+    );
+    if (articles.length) {
+      const { error: e2 } = await supabase.from('tiktok_commande_articles').upsert(articles, { onConflict: 'order_id,rang' });
+      if (e2) throw new Error(e2.message);
+    }
   }
   return { importees: lignes.length, suivant: data.next_page_token || null, total: data.total_count ?? null };
 }
