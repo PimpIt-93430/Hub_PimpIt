@@ -101,3 +101,35 @@ export async function chargerComptesQonto(): Promise<OrganisationQonto> {
       })),
   };
 }
+
+/** Pub TikTok payée par carte, par mois (libellés Qonto « TikTok Ads » / « TIKTOK ADS »), pour la
+ * page TikTok — Analyse (demande du 2026-12-11 : tout prendre en compte). Lecture seule côté
+ * Qonto ; le résultat est enregistré dans tiktok_pub_mensuelle (migration 0148). Les débits
+ * moins les éventuels remboursements du même libellé. */
+const REGEX_PUB_TIKTOK = /tik\s*tok\s*ads/i;
+
+export async function pubTikTokParMoisQonto(depuis = '2025-07-01'): Promise<Map<string, { montant: number; nb: number }>> {
+  const { bank_accounts } = await appelQonto<{ bank_accounts: { id: string }[] }>('/bank_accounts?per_page=100');
+  const parMois = new Map<string, { montant: number; nb: number }>();
+  for (const compte of bank_accounts) {
+    let page: number | null = 1;
+    while (page) {
+      const d: {
+        transactions: { label: string; amount: number | string; side: string; settled_at: string | null; emitted_at: string }[];
+        meta?: { next_page?: number | null };
+      } = await appelQonto(
+        `/transactions?bank_account_id=${compte.id}&settled_at_from=${depuis}T00:00:00Z&per_page=100&page=${page}&status[]=completed`,
+      );
+      for (const t of d.transactions) {
+        if (!REGEX_PUB_TIKTOK.test(t.label ?? '')) continue;
+        const mois = (t.settled_at ?? t.emitted_at).slice(0, 7);
+        const m = parMois.get(mois) ?? { montant: 0, nb: 0 };
+        m.montant += (t.side === 'debit' ? 1 : -1) * Number(t.amount);
+        m.nb++;
+        parMois.set(mois, m);
+      }
+      page = d.meta?.next_page ?? null;
+    }
+  }
+  return parMois;
+}

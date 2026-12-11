@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 
+import { pubTikTokParMoisQonto } from '@/lib/qonto';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
 
 /**
@@ -200,6 +201,29 @@ async function boutiques() {
 const num = (v: unknown) => (v === undefined || v === null || v === '' ? null : Number(v));
 const date = (s: unknown) => (s ? new Date(Number(s) * 1000).toISOString() : null);
 
+/** Détail d'un paiement TikTok (colonnes de la migration 0148), même calcul que son remplissage SQL. */
+function detailPaiement(x: any) {
+  const n = (v: unknown) => Number(v || 0) || 0;
+  const r = x.revenue_breakdown ?? {};
+  const s = x.shipping_cost_breakdown ?? {};
+  const f = x.fee_tax_breakdown?.fee ?? {};
+  return {
+    ventes_brutes: n(r.subtotal_before_discount_amount),
+    remboursements: n(r.refund_subtotal_before_discount_amount),
+    reductions_vendeur: n(r.seller_discount_amount) + n(r.seller_discount_refund_amount),
+    port_client: n(s.customer_paid_shipping_fee_amount),
+    port_tiktok: n(s.shipping_fee_discount_amount) + n(s.tiktok_shop_shipping_incentive_amount),
+    commission: n(f.platform_commission_amount),
+    promo_smart: n(f.smart_promotion_fee_amount),
+    affilies:
+      n(f.affiliate_commission_amount) +
+      n(f.affiliate_ads_commission_amount) +
+      n(f.affiliate_partner_commission_amount) +
+      n(f.external_affiliate_marketing_fee_amount),
+    pub_gmv_max: n(f.gmv_max_ad_fee_amount) + n(f.tap_shop_ads_commission) + n(f.gmv_max_coupon_fee),
+  };
+}
+
 /** Importe une page de commandes (≤ 100) d'une boutique et renvoie le jeton de page suivante. */
 export async function importerPageCommandes(shopId: string, shopCipher: string, pageToken?: string, depuisUnix?: number) {
   const data = await appelTikTok<{ orders?: any[]; next_page_token?: string; total_count?: number }>(
@@ -296,6 +320,7 @@ export async function importerPageReleves(shopCipher: string, depuisUnix: number
           revenu: num(x.revenue_amount),
           frais: num(x.fee_tax_amount ?? x.fee_amount),
           frais_expedition: num(x.shipping_cost_amount),
+          ...detailPaiement(x),
           brut: x,
           importe_le: new Date().toISOString(),
         }));
@@ -313,7 +338,7 @@ export async function importerPageReleves(shopCipher: string, depuisUnix: number
 
 export type EtatImportTikTok = {
   shopIndex: number;
-  phase: 'commandes' | 'finances';
+  phase: 'commandes' | 'finances' | 'pub';
   pageToken: string | null;
   depuis: number | null; // unix, fixé au début de chaque boutique
 };
@@ -344,7 +369,28 @@ export async function importerHistorique(etat?: EtatImportTikTok) {
   const liste = await boutiques();
   const e: EtatImportTikTok = etat ?? { shopIndex: 0, phase: 'commandes', pageToken: null, depuis: null };
   const b = liste[e.shopIndex];
-  if (!b) return { termine: true, etat: e, message: 'Import terminé.' };
+  if (!b) {
+    if (e.phase === 'pub') return { termine: true, etat: e, message: 'Import terminé.' };
+    // Dernière étape : la pub TikTok payée par carte, relevée sur Qonto (migration 0148).
+    const parMois = await pubTikTokParMoisQonto();
+    const supabase = await creerClientSupabaseServeur();
+    const lignes = [...parMois].map(([mois, m]) => ({
+      mois,
+      montant: Math.round(m.montant * 100) / 100,
+      nb_paiements: m.nb,
+      mis_a_jour_le: new Date().toISOString(),
+    }));
+    if (lignes.length) {
+      const { error } = await supabase.from('tiktok_pub_mensuelle').upsert(lignes);
+      if (error) throw new Error(error.message);
+    }
+    const total = lignes.reduce((s, l) => s + l.montant, 0);
+    return {
+      termine: false,
+      etat: { ...e, phase: 'pub' as const },
+      message: `Pub TikTok (Qonto) : ${Math.round(total).toLocaleString('fr-FR')} € sur ${lignes.length} mois.`,
+    };
+  }
   const depuis = e.depuis ?? (await departBoutique(b.shop_id));
   const pays = b.region ?? b.shop_id;
 

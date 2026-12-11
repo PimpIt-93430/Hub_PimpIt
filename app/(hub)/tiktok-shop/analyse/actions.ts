@@ -14,62 +14,56 @@ export async function etapeImportAction(etat: EtatImport | null) {
   return importerHistorique(etat ?? undefined);
 }
 
+/** Une ligne par mois (fonction tiktok_analyse, migration 0148). Montants TikTok signés comme dans
+ * ses relevés : ventes et port reçus positifs, remboursements / réductions / frais négatifs. */
 export type LigneMois = {
   mois: string;
   commandes: number;
   annulees: number;
-  ca: number; // payé par les clients (produits + port - remises vendeur)
-  verse: number; // réellement versé par TikTok (relevés)
-  frais: number; // commissions + frais TikTok (négatif)
-  expedition: number; // frais d'expédition facturés par TikTok (négatif)
+  articles: number;
+  paye_clients: number; // total des commandes non annulées (date de commande)
+  ventes_brutes: number; // GMV : produits au prix affiché
+  remboursements: number;
+  reductions_vendeur: number; // codes promo / réductions payés par toi
+  port_client: number; // port payé par les clients
+  port_tiktok: number; // livraison gratuite remboursée par TikTok
+  port_net: number; // total expédition du relevé (dont étiquettes achetées via TikTok, retours)
+  frais: number; // total des frais TikTok
+  commission: number;
+  promo_smart: number;
+  affilies: number;
+  pub_gmv_max: number;
+  revenu: number;
+  verse: number; // réellement versé par TikTok
+  pub_carte: number; // pub TikTok payée par carte (Qonto), positif
 };
 
 export type AnalyseTikTok = {
   nbCommandes: number;
+  annulees: number;
   premiere: string | null;
   derniere: string | null;
-  totaux: { ca: number; verse: number; frais: number; expedition: number; panierMoyen: number; tauxAnnulation: number };
+  dernierPaiement: string | null;
+  pubMajLe: string | null;
   parMois: LigneMois[];
   parPays: { pays: string; commandes: number; ca: number }[];
   produits: { titre: string; sku: string | null; quantite: number; ca: number; commandes: number }[];
 };
 
-/** Tous les chiffres sont calculés dans la base (fonction tiktok_analyse, migration 0146) : lire
- * les commandes une par une plafonnait à 1 000 lignes (limite Supabase) sur 17 000+ commandes. */
+/** Tous les chiffres sont calculés dans la base (fonction tiktok_analyse) : lire les commandes une
+ * par une plafonnait à 1 000 lignes (limite Supabase) sur 17 000+ commandes. */
 export async function chargerAnalyse(): Promise<AnalyseTikTok | null> {
   await exigerAdmin();
   const supabase = await creerClientSupabaseServeur();
   const { data, error } = await supabase.rpc('tiktok_analyse');
   if (error) throw new Error(error.message);
-  const r = data as {
-    nbCommandes: number;
-    annulees: number;
-    premiere: string | null;
-    derniere: string | null;
-    ca: number;
-    verse: number;
-    frais: number;
-    expedition: number;
-    parMois: LigneMois[];
-    parPays: AnalyseTikTok['parPays'];
-    produits: AnalyseTikTok['produits'];
-  } | null;
+  const r = data as AnalyseTikTok | null;
   if (!r || !r.nbCommandes) return null;
-  const valides = r.nbCommandes - r.annulees;
-  return {
-    nbCommandes: r.nbCommandes,
-    premiere: r.premiere,
-    derniere: r.derniere,
-    totaux: {
-      ca: r.ca,
-      verse: r.verse,
-      frais: r.frais,
-      expedition: r.expedition,
-      panierMoyen: valides ? r.ca / valides : 0,
-      tauxAnnulation: r.nbCommandes ? r.annulees / r.nbCommandes : 0,
-    },
-    parMois: r.parMois,
-    parPays: r.parPays,
-    produits: r.produits,
-  };
+  // Les montants numeric de Postgres peuvent arriver en texte : on normalise.
+  r.parMois = r.parMois.map((m) => {
+    const l = { ...m } as Record<string, unknown>;
+    for (const k of Object.keys(l)) if (k !== 'mois') l[k] = Number(l[k] ?? 0);
+    return l as LigneMois;
+  });
+  return r;
 }
