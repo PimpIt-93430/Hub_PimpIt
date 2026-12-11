@@ -35,6 +35,7 @@ const CATEGORIES: CategorieNav[] = [
       { href: '/profil-expedition', label: "Profil d'expédition", icone: '🚚' },
       { href: '/tiktok-shop', label: 'TikTok Shop', icone: '🎵' },
       { href: '/tiktok-shop/analyse', label: 'TikTok — Analyse', icone: '📊' },
+      { href: '/tiktok-shop/createurs', label: 'TikTok — Créateurs', icone: '🤝' },
       { href: '/statistiques-site', label: 'Statistiques site', icone: '📈' },
     ],
   },
