@@ -37,6 +37,7 @@ const CATEGORIES: CategorieNav[] = [
       { href: '/tiktok-shop/analyse', label: 'TikTok — Analyse', icone: '📊' },
       { href: '/tiktok-shop/createurs', label: 'TikTok — Créateurs', icone: '🤝' },
       { href: '/statistiques-site', label: 'Statistiques site', icone: '📈' },
+      { href: '/mails', label: 'Mails (remplace Brevo)', icone: '✉️' },
     ],
   },
   {

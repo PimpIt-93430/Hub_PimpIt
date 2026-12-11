@@ -1,0 +1,62 @@
+{% comment %}
+  Pop-up d'inscription aux mails Pimp-It (remplace le formulaire Brevo) — 2026-12-11.
+  À coller dans un snippet « popup-mails-pimpit.liquid » de la COPIE du thème, puis ajouter
+  {% render 'popup-mails-pimpit' %} juste avant </body> dans layout/theme.liquid (copie du thème).
+  - S'affiche une fois après 8 secondes ou à l'intention de sortie (souris vers le haut), pas sur le
+    panier ni le paiement, et plus jamais une fois fermé ou rempli (mémorisé 30 jours).
+  - Envoie l'adresse au Hub (POST /api/mails/inscription) ; le Hub envoie le mail de bienvenue.
+{% endcomment %}
+{%- unless template contains 'cart' or template contains 'checkout' -%}
+<div id="pi-popup" hidden style="position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px">
+  <div style="position:relative;max-width:420px;width:100%;background:#fff;border-radius:20px;padding:32px 24px;text-align:center;font-family:inherit">
+    <button type="button" id="pi-fermer" aria-label="Fermer" style="position:absolute;top:10px;right:14px;border:0;background:none;font-size:26px;cursor:pointer;line-height:1">×</button>
+    <p style="margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:2px;color:#ec4899">BIENVENUE</p>
+    <h2 style="margin:0 0 10px;font-size:26px;line-height:1.15">-10 % sur ta 1<sup>re</sup> commande</h2>
+    <p style="margin:0 0 18px;font-size:14px;color:#555">Inscris-toi et reçois ton code tout de suite, plus nos nouveautés en avant-première.</p>
+    <form id="pi-form" novalidate>
+      <input name="prenom" placeholder="Ton prénom" autocomplete="given-name" style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:12px 14px;border:1px solid #ddd;border-radius:12px;font-size:15px">
+      <input name="email" type="email" required placeholder="Ton adresse mail" autocomplete="email" style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:12px 14px;border:1px solid #ddd;border-radius:12px;font-size:15px">
+      <input name="site" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+      <button type="submit" style="width:100%;padding:14px;border:0;border-radius:999px;background:#111;color:#fff;font-weight:700;font-size:15px;cursor:pointer">Je veux mon code</button>
+      <p id="pi-consentement" style="margin:10px 0 0;font-size:11px;color:#888">En t'inscrivant, tu acceptes de recevoir les mails de Pimp-It. Désinscription en un clic dans chaque mail.</p>
+      <p id="pi-msg" style="margin:10px 0 0;font-size:14px;font-weight:600"></p>
+    </form>
+  </div>
+</div>
+<script>
+(function () {
+  var HUB = 'https://pimp-it-hub-production.up.railway.app';
+  var CLE = 'pi_popup_vu';
+  try { if (localStorage.getItem(CLE) && Date.now() - Number(localStorage.getItem(CLE)) < 30 * 864e5) return; } catch (e) {}
+  var p = document.getElementById('pi-popup');
+  if (!p) return;
+  var montre = false;
+  function ouvrir() { if (montre) return; montre = true; p.hidden = false; }
+  function fermer() { p.hidden = true; try { localStorage.setItem(CLE, String(Date.now())); } catch (e) {} }
+  setTimeout(ouvrir, 8000);
+  document.addEventListener('mouseout', function (e) { if (!e.relatedTarget && e.clientY < 10) ouvrir(); });
+  document.getElementById('pi-fermer').onclick = fermer;
+  p.addEventListener('click', function (e) { if (e.target === p) fermer(); });
+  document.getElementById('pi-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var f = e.target, msg = document.getElementById('pi-msg');
+    var email = f.email.value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) { msg.style.color = '#dc2626'; msg.textContent = 'Adresse mail invalide'; return; }
+    f.querySelector('button').disabled = true;
+    fetch(HUB + '/api/mails/inscription', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: email, prenom: f.prenom.value.trim(), site: f.site.value,
+        langue: (document.documentElement.lang || 'fr').slice(0, 2),
+        pays: {{ localization.country.iso_code | json }},
+        source: 'popup-site',
+        consentement: document.getElementById('pi-consentement').textContent
+      })
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r.ok) { msg.style.color = '#16a34a'; msg.textContent = 'C\'est bon ! Regarde ta boîte mail 🎉'; try { localStorage.setItem(CLE, String(Date.now())); } catch (e) {} setTimeout(fermer, 2500); }
+      else { msg.style.color = '#dc2626'; msg.textContent = r.erreur || 'Erreur, réessaie'; f.querySelector('button').disabled = false; }
+    }).catch(function () { msg.style.color = '#dc2626'; msg.textContent = 'Erreur réseau, réessaie'; f.querySelector('button').disabled = false; });
+  });
+})();
+</script>
+{%- endunless -%}
