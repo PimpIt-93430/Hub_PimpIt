@@ -237,19 +237,21 @@ export async function importerPageCommandes(shopId: string, shopCipher: string, 
   return { importees: lignes.length, suivant: data.next_page_token || null, total: data.total_count ?? null };
 }
 
-/** Relevés financiers (paiements versés par TikTok) puis leurs transactions par commande :
- * revenus, commissions, frais d'expédition facturés par TikTok, remboursements. */
-export async function importerFinances(shopCipher: string, depuisUnix: number) {
-  let pageToken: string | undefined;
+/** Une page de relevés financiers (paiements versés par TikTok, RELEVES_PAR_ETAPE par appel) puis
+ * leurs transactions par commande : revenus, commissions, frais d'expédition facturés par TikTok,
+ * remboursements. Découpé en petites étapes : d'un seul bloc, les ~500 relevés de la France
+ * dépassaient le temps de réponse du serveur (« unexpected response », 2026-12-11). */
+const RELEVES_PAR_ETAPE = 10;
+export async function importerPageReleves(shopCipher: string, depuisUnix: number, pageToken?: string) {
   let nbReleves = 0;
   let nbTransactions = 0;
   const supabase = await creerClientSupabaseServeur();
-  do {
+  {
     const page = await appelTikTok<{ statements?: any[]; next_page_token?: string }>('GET', '/finance/202309/statements', {
       shopCipher,
       query: {
         statement_time_ge: depuisUnix,
-        page_size: 100,
+        page_size: RELEVES_PAR_ETAPE,
         sort_field: 'statement_time',
         sort_order: 'ASC',
         page_token: pageToken,
@@ -287,30 +289,71 @@ export async function importerFinances(shopCipher: string, depuisUnix: number) {
         tPage = t.next_page_token || undefined;
       } while (tPage);
     }
-    pageToken = page.next_page_token || undefined;
-  } while (pageToken);
-  return { nbReleves, nbTransactions };
+    return { nbReleves, nbTransactions, suivant: page.next_page_token || null };
+  }
 }
 
-/** Import complet (toutes les boutiques autorisées) depuis `depuisUnix` (défaut : 2 ans). Lancé
- * depuis le bouton « Importer l'historique » ; découpé par page pour tenir dans le temps max
- * d'une fonction Vercel, l'appelant relance tant que `termine` est faux. */
-export async function importerHistorique(etat?: { shopIndex: number; pageToken: string | null; financesFaites: boolean }) {
+export type EtatImportTikTok = {
+  shopIndex: number;
+  phase: 'commandes' | 'finances';
+  pageToken: string | null;
+  depuis: number | null; // unix, fixé au début de chaque boutique
+};
+
+const JOUR = 86400;
+
+/** Point de départ d'une boutique : 2 ans au premier import ; ensuite seulement depuis la dernière
+ * commande déjà importée moins 30 jours (pour rafraîchir les statuts : livrée, annulée,
+ * remboursée…). Une mise à jour ne relit donc que quelques pages au lieu de tout l'historique. */
+async function departBoutique(shopId: string) {
+  const supabase = await creerClientSupabaseServeur();
+  const { data } = await supabase
+    .from('tiktok_commandes')
+    .select('cree_le')
+    .eq('shop_id', shopId)
+    .order('cree_le', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const maintenant = Math.floor(Date.now() / 1000);
+  if (!data?.cree_le) return maintenant - 2 * 365 * JOUR;
+  return Math.floor(new Date(data.cree_le).getTime() / 1000) - 30 * JOUR;
+}
+
+/** Import (toutes les boutiques autorisées), une petite étape par appel : une page de 100
+ * commandes, ou 10 relevés financiers. L'appelant relance tant que `termine` est faux. Reprendre
+ * après une erreur ne refait que la fin (cf. departBoutique). */
+export async function importerHistorique(etat?: EtatImportTikTok) {
   const liste = await boutiques();
-  const depuis = Math.floor(Date.now() / 1000) - 2 * 365 * 86400;
-  const e = etat ?? { shopIndex: 0, pageToken: null, financesFaites: false };
+  const e: EtatImportTikTok = etat ?? { shopIndex: 0, phase: 'commandes', pageToken: null, depuis: null };
   const b = liste[e.shopIndex];
   if (!b) return { termine: true, etat: e, message: 'Import terminé.' };
+  const depuis = e.depuis ?? (await departBoutique(b.shop_id));
+  const pays = b.region ?? b.shop_id;
 
-  if (!e.financesFaites) {
+  if (e.phase === 'commandes') {
     const r = await importerPageCommandes(b.shop_id, b.shop_cipher, e.pageToken ?? undefined, depuis);
-    if (r.suivant) return { termine: false, etat: { ...e, pageToken: r.suivant }, message: `${r.importees} commandes importées…` };
-    const f = await importerFinances(b.shop_cipher, depuis);
+    if (r.suivant) {
+      return { termine: false, etat: { ...e, depuis, pageToken: r.suivant }, message: `${pays} : ${r.importees} commandes importées…` };
+    }
     return {
       termine: false,
-      etat: { shopIndex: e.shopIndex, pageToken: null, financesFaites: true },
-      message: `${f.nbReleves} relevés, ${f.nbTransactions} transactions financières importés.`,
+      etat: { ...e, depuis, phase: 'finances' as const, pageToken: null },
+      message: `${pays} : commandes à jour, paiements…`,
     };
   }
-  return { termine: false, etat: { shopIndex: e.shopIndex + 1, pageToken: null, financesFaites: false }, message: 'Boutique suivante…' };
+
+  // Les relevés arrivent quelques jours après la commande : 15 jours de marge en plus.
+  const f = await importerPageReleves(b.shop_cipher, depuis - 15 * JOUR, e.pageToken ?? undefined);
+  if (f.suivant) {
+    return {
+      termine: false,
+      etat: { ...e, depuis, pageToken: f.suivant },
+      message: `${pays} : ${f.nbReleves} relevés, ${f.nbTransactions} lignes de paiement…`,
+    };
+  }
+  return {
+    termine: false,
+    etat: { shopIndex: e.shopIndex + 1, phase: 'commandes' as const, pageToken: null, depuis: null },
+    message: `${pays} : terminé.`,
+  };
 }

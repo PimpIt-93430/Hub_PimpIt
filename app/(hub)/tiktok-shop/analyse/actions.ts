@@ -2,9 +2,9 @@
 
 import { exigerAdmin } from '@/lib/roles';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
-import { importerHistorique, synchroniserBoutiques } from '@/lib/tiktok';
+import { importerHistorique, synchroniserBoutiques, type EtatImportTikTok } from '@/lib/tiktok';
 
-export type EtatImport = { shopIndex: number; pageToken: string | null; financesFaites: boolean };
+export type EtatImport = EtatImportTikTok;
 
 /** Une étape d'import (une page de commandes, ou les finances d'une boutique). Le client relance
  * tant que `termine` est faux — chaque appel reste court (limite de durée des fonctions Vercel). */

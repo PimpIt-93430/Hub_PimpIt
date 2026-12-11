@@ -43,7 +43,18 @@ export function AnalyseTikTokClient({ etat, analyse }: { etat: Etat; analyse: An
     let e: EtatImport | null = null;
     try {
       for (let i = 0; i < 500; i++) {
-        const r: { termine: boolean; etat: EtatImport; message: string } = await etapeImportAction(e);
+        // Une étape qui échoue (réseau, TikTok qui répond mal) est retentée 3 fois avant d'abandonner :
+        // un seul raté ne doit plus arrêter tout l'import.
+        let r: { termine: boolean; etat: EtatImport; message: string } | null = null;
+        for (let essai = 1; !r; essai++) {
+          try {
+            r = await etapeImportAction(e);
+          } catch (err) {
+            if (essai >= 3) throw err;
+            setJournal((j) => [...j.slice(-12), `⚠️ Erreur, nouvel essai (${essai}/3)…`]);
+            await new Promise((ok) => setTimeout(ok, 3000 * essai));
+          }
+        }
         setJournal((j) => [...j.slice(-12), r.message]);
         if (r.termine) break;
         e = r.etat;
