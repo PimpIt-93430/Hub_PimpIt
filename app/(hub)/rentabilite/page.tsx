@@ -13,7 +13,8 @@ import ActualiserTikTok from './ActualiserTikTok';
  * reverser, celle des achats se récupère.
  * - Site : ventes HT − frais de paiement − produits − envoi − pub Meta (API, au jour près).
  * - TikTok : ce que TikTok verse (relevé réel, sinon estimé) − TVA des ventes − produits − envoi.
- * - Pub payée par carte (TikTok Ads, Snap) : connue au mois sur Qonto, répartie sur les jours. */
+ * La pub TikTok Ads et Snap (payée par carte, Qonto) n'est pas comptée : arrêtée (2026-12-16), à
+ * rajouter si elle reprend. */
 
 const PERIODES = [7, 30, 90];
 
@@ -62,9 +63,8 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
   const depuis = debutJourFrance(new Date(`${premierJour}T12:00:00Z`)).toISOString();
 
   const supabase = await creerClientSupabaseServeur();
-  const [tiktokRes, pubRes, derniereRes, site, meta] = await Promise.all([
+  const [tiktokRes, derniereRes, site, meta] = await Promise.all([
     supabase.rpc('rentabilite_tiktok_jours', { p_depuis: premierJour }),
-    supabase.from('pub_mensuelle').select('canal, mois, montant').in('canal', ['tiktok', 'snap']).gte('mois', premierJour.slice(0, 7)),
     supabase.from('tiktok_commandes').select('cree_le').order('cree_le', { ascending: false }).limit(1).maybeSingle(),
     ventesSiteParJour(depuis).catch((e: Error) => e),
     metaAdsConfigure()
@@ -72,7 +72,6 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
       : Promise.resolve(new Error('accès Meta pas branché (META_ADS_TOKEN / META_AD_ACCOUNT_ID sur Railway).')),
   ]);
   const tiktokErreur = tiktokRes.error;
-  const pubMois = pubRes.data ?? [];
   const derniereCommande = derniereRes.data?.cree_le as string | undefined;
 
   const tiktok = new Map<string, LigneTikTok>(
@@ -96,16 +95,6 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
   const ventesSite: Map<string, JourSite> = site instanceof Error ? new Map() : site;
   const pubMeta: Map<string, number> = meta instanceof Error ? new Map() : meta;
 
-  // Pub payée par carte (TTC sur Qonto → HT) répartie sur les jours du mois : mois passés ÷ nombre de
-  // jours du mois ; mois en cours ÷ jours écoulés (Qonto ne connaît que ce qui est déjà débité).
-  const pubCarteParJour = (jour: string) => {
-    const mois = jour.slice(0, 7);
-    const ttc = pubMois.filter((l) => l.mois === mois).reduce((t, l) => t + Number(l.montant), 0);
-    const [a, m] = mois.split('-').map(Number);
-    const joursMois = mois === aujourdhui.slice(0, 7) ? Number(aujourdhui.slice(8, 10)) : new Date(Date.UTC(a, m, 0)).getUTCDate();
-    return ttc / (1 + TVA) / joursMois;
-  };
-
   const lignes = jours.map((jour) => {
     const s = ventesSite.get(jour) ?? VIDE_SITE;
     const t = tiktok.get(jour);
@@ -123,7 +112,6 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
     const tkEnvoi = tkArticles.commandes * COUT.envoiParColis;
     const gainTikTok = tkEncaisse - tkTva - tkProduits - tkEnvoi;
 
-    const pubCarte = pubCarteParJour(jour);
     return {
       jour,
       tkEstime: (t?.encaisse_estime ?? 0) > 0,
@@ -141,8 +129,7 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
         tkProduits,
         tkEnvoi,
         gainTikTok,
-        pubCarte,
-        benefice: gainSite + gainTikTok - pubCarte,
+        benefice: gainSite + gainTikTok,
       },
     };
   });
@@ -199,7 +186,6 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
           <p className="mt-2 text-sm text-slate-300">
             pour {eur(jourJ.siteVentes + jourJ.tkVentes)} de ventes TTC (site {eur(jourJ.siteVentes)} · TikTok {eur(jourJ.tkVentes)})
           </p>
-          <p className="mt-1 text-xs text-slate-400">dont pub payée par carte ≈ − {eur(jourJ.pubCarte)}</p>
           <p className="mt-4 text-sm text-slate-300">
             Sur {nbJours} jours :{' '}
             <span className={`font-bold ${total.benefice >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{eur(total.benefice)}</span>
@@ -240,7 +226,6 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
               <th className="px-4 py-3 text-right">Gain site</th>
               <th className="px-4 py-3 text-right">Ventes TikTok</th>
               <th className="px-4 py-3 text-right">Gain TikTok</th>
-              <th className="px-4 py-3 text-right">Pub carte ≈</th>
               <th className="px-4 py-3 text-right">Bénéfice</th>
             </tr>
           </thead>
@@ -256,7 +241,6 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
                   {eur(l.gainTikTok)}
                   {tkEstime && <span className="text-slate-300"> *</span>}
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums text-red-600">− {eur(l.pubCarte)}</td>
                 <td className={`px-4 py-2.5 text-right font-bold tabular-nums ${couleur(l.benefice)}`}>{eur(l.benefice)}</td>
               </tr>
             ))}
@@ -269,7 +253,6 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
               <td className={`px-4 py-3 text-right tabular-nums ${couleur(total.gainSite)}`}>{eur(total.gainSite)}</td>
               <td className="px-4 py-3 text-right tabular-nums">{eur(total.tkVentes)}</td>
               <td className={`px-4 py-3 text-right tabular-nums ${couleur(total.gainTikTok)}`}>{eur(total.gainTikTok)}</td>
-              <td className="px-4 py-3 text-right tabular-nums text-red-600">− {eur(total.pubCarte)}</td>
               <td className={`px-4 py-3 text-right tabular-nums ${couleur(total.benefice)}`}>{eur(total.benefice)}</td>
             </tr>
           </tfoot>
@@ -286,7 +269,7 @@ export default async function RentabilitePage({ searchParams }: { searchParams: 
           Coûts HT utilisés : pin&apos;s {COUT.pin.toFixed(2)} €, paire de clogs {COUT.crocs} €, fourrure {COUT.fourrure} €, emballage{' '}
           {COUT.emballageParColis.toFixed(2)} € et envoi {COUT.envoiParColis.toFixed(2)} € par colis, paiement site{' '}
           {(COUT.paiementTaux * 100).toFixed(1)} % + {COUT.paiementFixe.toFixed(2)} € par commande. Les packs comptent le nombre de
-          pin&apos;s écrit dans leur nom. « Pub carte » = pub TikTok Ads + Snap du mois sur Qonto, répartie par jour.
+          pin&apos;s écrit dans leur nom. Pub TikTok Ads et Snap non comptées (arrêtées).
         </p>
       </div>
     </div>
