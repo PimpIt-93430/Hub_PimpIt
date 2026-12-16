@@ -41,6 +41,7 @@ import {
   annulerFulfillmentShopify,
   commandesEnSuspens,
   creerFulfillmentShopify,
+  remplacerSuiviDernierFulfillmentShopify,
   listerPossibilitesExpedition,
   type LigneCommande,
   type PossibiliteExpedition,
@@ -289,7 +290,26 @@ export async function creerEtiquette(
     });
     fulfillmentShopifyId = fulfillment.fulfillmentId;
   } catch (e) {
-    console.warn(`Fulfillment Shopify échoué pour ${params.commandeNom}:`, e instanceof Error ? e.message : e);
+    const message = e instanceof Error ? e.message : String(e);
+    if (message === 'Aucun fulfillment order ouvert pour cette commande') {
+      // Commande déjà expédiée : nouvelle étiquette de remplacement → on remplace le suivi sur
+      // Shopify (cf. lib/shopify.ts remplacerSuiviDernierFulfillmentShopify, demande du
+      // 2026-12-16). fulfillmentShopifyId reste null : annuler cette étiquette ne doit pas annuler
+      // l'expédition d'origine.
+      try {
+        await remplacerSuiviDernierFulfillmentShopify({
+          commandeShopifyId: params.commandeShopifyId,
+          trackingNumber: envoi.trackingNumber,
+          trackingUrl: envoi.trackingUrl,
+          trackingCompany: nomTransporteurShopify(params.shippingOptionCode),
+        });
+        console.log(`[commandes-shopify] Suivi Shopify remplacé pour ${params.commandeNom} (${envoi.trackingNumber})`);
+      } catch (e2) {
+        console.warn(`Remplacement du suivi Shopify échoué pour ${params.commandeNom}:`, e2 instanceof Error ? e2.message : e2);
+      }
+    } else {
+      console.warn(`Fulfillment Shopify échoué pour ${params.commandeNom}:`, message);
+    }
   }
 
 
@@ -442,10 +462,22 @@ export async function creerEtiquetteLaPoste(params: {
     // elle-même en échec juste après création, trop tôt côté La Poste — étiquette restée facturée
     // et bloquante).
     if (message === 'Aucun fulfillment order ouvert pour cette commande') {
-      console.warn(
-        `Étiquette La Poste créée pour ${params.commandeNom} sans fulfillment Shopify (commande déjà expédiée) :`,
-        message,
-      );
+      // Demande du 2026-12-16 : le nouveau suivi remplace l'ancien sur Shopify (best-effort,
+      // l'étiquette reste valable même si Shopify refuse).
+      try {
+        await remplacerSuiviDernierFulfillmentShopify({
+          commandeShopifyId: params.commandeShopifyId,
+          trackingNumber: etiquette.itemId,
+          trackingUrl: `https://www.laposte.fr/outils/suivre-vos-envois?code=${etiquette.itemId}`,
+          trackingCompany: 'La Poste',
+        });
+        console.log(`[commandes-shopify] Suivi Shopify remplacé pour ${params.commandeNom} (${etiquette.itemId})`);
+      } catch (e2) {
+        console.warn(
+          `Étiquette La Poste créée pour ${params.commandeNom}, remplacement du suivi Shopify échoué :`,
+          e2 instanceof Error ? e2.message : e2,
+        );
+      }
     } else {
       // Cf. retour utilisateur du 2026-09-16 : plutôt que de laisser une étiquette payée non
       // reflétée sur Shopify (l'ancien comportement, best-effort), on annule tout — remboursée chez

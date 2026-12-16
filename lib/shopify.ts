@@ -847,6 +847,53 @@ export async function creerFulfillmentShopify(params: {
   return { fulfillmentId };
 }
 
+/** Étiquette de remplacement sur une commande DÉJÀ expédiée (colis perdu, à renvoyer, nouvelle
+ * étiquette) : il n'y a plus de fulfillment order ouvert, donc creerFulfillmentShopify lève
+ * « Aucun fulfillment order ouvert ». Cf. demande utilisateur du 2026-12-16 (ex. #32235) : le
+ * nouveau numéro de suivi doit quand même arriver sur Shopify — on remplace le suivi du dernier
+ * fulfillment réussi de la commande (fulfillmentTrackingInfoUpdateV2), avec l'email « suivi mis à
+ * jour » au client. Renvoie l'id du fulfillment modifié. NE PAS le stocker comme fulfillment de la
+ * nouvelle étiquette : annuler l'étiquette annulerait alors l'expédition d'origine. */
+export async function remplacerSuiviDernierFulfillmentShopify(params: {
+  commandeShopifyId: number;
+  trackingNumber: string | null;
+  trackingUrl: string | null;
+  trackingCompany: string | null;
+}): Promise<{ fulfillmentId: string }> {
+  const suivi = trackingInfoInput(params.trackingNumber, params.trackingUrl, params.trackingCompany);
+  if (!suivi) throw new Error('Pas de numéro de suivi à envoyer à Shopify');
+
+  const dataOrder = await shopifyGraphQL<{
+    order: { fulfillments: { id: string; status: string; createdAt: string }[] } | null;
+  }>(
+    `query($id: ID!) {
+      order(id: $id) {
+        fulfillments(first: 50) { id status createdAt }
+      }
+    }`,
+    { id: `gid://shopify/Order/${params.commandeShopifyId}` },
+  );
+  const dernier = (dataOrder.order?.fulfillments ?? [])
+    .filter((f) => f.status === 'SUCCESS')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+  if (!dernier) throw new Error('Aucune expédition Shopify existante dont remplacer le suivi');
+
+  const data = await shopifyGraphQL<{
+    fulfillmentTrackingInfoUpdateV2: { fulfillment: { id: string } | null; userErrors: { field: string[]; message: string }[] };
+  }>(
+    `mutation($fulfillmentId: ID!, $trackingInfoInput: FulfillmentTrackingInput!, $notifyCustomer: Boolean) {
+      fulfillmentTrackingInfoUpdateV2(fulfillmentId: $fulfillmentId, trackingInfoInput: $trackingInfoInput, notifyCustomer: $notifyCustomer) {
+        fulfillment { id }
+        userErrors { field message }
+      }
+    }`,
+    { fulfillmentId: dernier.id, trackingInfoInput: suivi, notifyCustomer: true },
+  );
+  const erreurs = data.fulfillmentTrackingInfoUpdateV2.userErrors;
+  if (erreurs.length) throw new Error(erreurs.map((e) => e.message).join(', '));
+  return { fulfillmentId: dernier.id };
+}
+
 /** Annule un fulfillment créé par erreur — remet la commande en "pas encore expédiée" côté
  * Shopify. Cf. incident du 2026-09-14 : creerFulfillmentShopify était appelée même quand l'envoi
  * Sendcloud avait en réalité échoué (fix côté lib/sendcloud.ts creerEtiquetteEnvoi), donc 5
