@@ -7,8 +7,6 @@ import { determinerRoleHub } from '@/lib/roles';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
 import { paginerToutesLesLignes } from '@/lib/supabase/pagination';
 import { PAGES_A_TRAVAILLER } from './menu';
-import { chargerTachesQuotidiennes } from './taches-quotidiennes-actions';
-import { TachesQuotidiennesCard } from './TachesQuotidiennesCard';
 
 // Le tableau de bord doit toujours refléter l'instant présent (cf. discussion 2026-08-27 : "à
 // chaque fois qu'on clique dessus ça actualise les chiffres") — sans ça, Next.js peut resservir un
@@ -77,7 +75,6 @@ export default async function DashboardPage() {
     ventesShopifyMois,
     { data: commandesFournisseurRecentes },
     { data: commandesPopUpRecentes },
-    tachesQuotidiennes,
     { data: syncSumUp },
     beneficeJour,
     { count: nbCommandesWebAFaire },
@@ -120,7 +117,6 @@ export default async function DashboardPage() {
     ventesShopifyDepuis(debutMois.toISOString()),
     supabase.from('hub_purchase_orders').select('id, ref, label, statut, date_creation, date_reception').order('date_creation', { ascending: false }).limit(5),
     supabase.from('commandes_pop_up').select('id, statut, envoyee_at, recue_at, pop_up:pop_ups(nom)').order('envoyee_at', { ascending: false }).limit(5),
-    chargerTachesQuotidiennes(),
     // cf. migration 0077 (App Pimp It) — dernière exécution (succès ou échec) de la synchro SumUp,
     // écrite par la fonction elle-même à chaque appel (cron ou manuel) : donne un signal de
     // fraîcheur vérifiable dans l'UI plutôt qu'une simple affirmation que "le cron tourne".
@@ -246,54 +242,56 @@ export default async function DashboardPage() {
         </h1>
       </div>
 
-      {/* Les 3 chiffres qui comptent */}
-      {estAdmin && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div className="rounded-2xl bg-[#15141F] p-6 text-white shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Gagné aujourd&apos;hui (HT)</p>
-            <p className={`mt-2 text-4xl font-bold ${beneficeJour && beneficeJour.benefice < 0 ? 'text-red-300' : 'text-emerald-300'}`}>
-              {beneficeJour ? formatMontant(beneficeJour.benefice) : '—'}
-            </p>
-            <Link href="/rentabilite" className="mt-2 inline-block text-xs font-semibold text-slate-400 hover:text-white">
-              Site + TikTok, après produits, envois et pubs →
-            </Link>
+      {/* Haut de page sur 3 colonnes (retour utilisateur du 2026-12-16) : CA du jour + CA du mois
+          empilés, puis En ligne (avec le gagné aujourd'hui, qui ne concerne que site + TikTok),
+          puis Pop-ups. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {estAdmin && (
+          <div className="flex flex-col gap-4">
+            <div className="flex-1 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CA du jour · tous canaux</p>
+              <p className="mt-2 text-3xl font-bold text-slate-900">{formatMontant(caJour)}</p>
+            </div>
+            <div className="flex-1 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CA du mois · tous canaux</p>
+              <p className="mt-2 text-3xl font-bold text-slate-900">{formatMontant(caMois)}</p>
+            </div>
           </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CA du jour · tous canaux</p>
-            <p className="mt-2 text-4xl font-bold text-slate-900">{formatMontant(caJour)}</p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CA du mois · tous canaux</p>
-            <p className="mt-2 text-4xl font-bold text-slate-900">{formatMontant(caMois)}</p>
-          </div>
-        </div>
-      )}
+        )}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* En ligne */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="mb-4 flex items-center gap-2.5">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sm">🌐</span>
             <h2 className="text-sm font-bold text-slate-900">En ligne aujourd&apos;hui</h2>
             <span className="ml-auto text-sm font-bold text-slate-900">{formatMontant(ventesShopifyJour.shopify + ventesTikTokJour)}</span>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-xl bg-sky-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">Site Shopify</p>
-              <p className="mt-1 text-2xl font-bold text-sky-900">{formatMontant(ventesShopifyJour.shopify)}</p>
+          {estAdmin && (
+            <Link href="/rentabilite" className="mb-3 block rounded-xl bg-[#15141F] px-4 py-3 text-white transition hover:bg-black">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Gagné aujourd&apos;hui (HT)</p>
+              <p className={`text-2xl font-bold ${beneficeJour && beneficeJour.benefice < 0 ? 'text-red-300' : 'text-emerald-300'}`}>
+                {beneficeJour ? formatMontant(beneficeJour.benefice) : '—'}
+              </p>
+              <p className="text-[11px] text-slate-400">Site + TikTok, après produits, envois et pubs →</p>
+            </Link>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-sky-50 px-3 py-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Site Shopify</p>
+              <p className="text-lg font-bold text-sky-900">{formatMontant(ventesShopifyJour.shopify)}</p>
               {beneficeJour && (
-                <p className="mt-1 text-xs font-semibold text-sky-800">
-                  Gain net HT{' '}
+                <p className="text-[11px] font-semibold text-sky-800">
+                  Gain HT{' '}
                   <span className={beneficeJour.gainSite >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainSite)}</span>
                 </p>
               )}
             </div>
-            <div className="rounded-xl bg-pink-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-pink-700">TikTok Shop</p>
-              <p className="mt-1 text-2xl font-bold text-pink-900">{formatMontant(ventesTikTokJour)}</p>
+            <div className="rounded-xl bg-pink-50 px-3 py-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-pink-700">TikTok Shop</p>
+              <p className="text-lg font-bold text-pink-900">{formatMontant(ventesTikTokJour)}</p>
               {beneficeJour && (
-                <p className="mt-1 text-xs font-semibold text-pink-800">
-                  Gain net HT{' '}
+                <p className="text-[11px] font-semibold text-pink-800">
+                  Gain HT{' '}
                   <span className={beneficeJour.gainTikTok >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainTikTok)}</span>
                 </p>
               )}
@@ -303,33 +301,35 @@ export default async function DashboardPage() {
 
         {/* Physique */}
         {estAdmin && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5">
+          <section className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 flex items-center gap-2.5">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-sm">🏪</span>
               <h2 className="text-sm font-bold text-slate-900">Pop-ups aujourd&apos;hui</h2>
               <span className="ml-auto text-sm font-bold text-slate-900">{formatMontant(caPhysiqueJour)}</span>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-1 flex-col gap-2">
               {chiffresParPopUp.map((p) => (
-                <div key={p.nom} className="rounded-xl bg-amber-50/60 p-4">
-                  <p className="truncate text-xs font-semibold uppercase tracking-wide text-amber-800">{p.nom}</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">{formatMontant(p.sumup + p.appli)}</p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    SumUp {formatMontant(p.sumup)} · Appli {formatMontant(p.appli)}
-                  </p>
+                <div key={p.nom} className="flex items-center gap-3 rounded-xl bg-amber-50/60 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold uppercase tracking-wide text-amber-800">{p.nom}</p>
+                    <p className="text-[11px] text-slate-500">
+                      SumUp {formatMontant(p.sumup)} · Appli {formatMontant(p.appli)}
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-lg font-bold text-slate-900">{formatMontant(p.sumup + p.appli)}</p>
                 </div>
               ))}
               {sumupHorsPopUp > 0 && (
-                <div className="rounded-xl bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">SumUp hors pop-up</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">{formatMontant(sumupHorsPopUp)}</p>
+                <div className="flex items-center gap-3 rounded-xl bg-slate-50 px-3 py-2.5">
+                  <p className="flex-1 text-xs font-semibold uppercase tracking-wide text-slate-500">SumUp hors pop-up</p>
+                  <p className="shrink-0 text-lg font-bold text-slate-900">{formatMontant(sumupHorsPopUp)}</p>
                 </div>
               )}
               {chiffresParPopUp.length === 0 && sumupHorsPopUp === 0 && (
-                <p className="col-span-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Aucune vente en pop-up pour l&apos;instant.</p>
+                <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-500">Aucune vente en pop-up pour l&apos;instant.</p>
               )}
             </div>
-            <p className={`mt-4 flex items-center gap-1.5 text-xs font-medium ${syncSumUpEnPanne ? 'text-red-500' : 'text-slate-400'}`}>
+            <p className={`mt-3 flex items-center gap-1.5 text-xs font-medium ${syncSumUpEnPanne ? 'text-red-500' : 'text-slate-400'}`}>
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${syncSumUpEnPanne ? 'bg-red-500' : 'bg-emerald-500'}`} />
               {syncSumUp
                 ? `Synchro SumUp ${syncSumUp.ok ? '' : '(échec) '}— ${tempsRelatif(syncSumUp.derniere_execution_le)}`
@@ -339,9 +339,9 @@ export default async function DashboardPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div>
         {/* À faire aujourd'hui */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-4 flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-sm">✅</span>
             <h2 className="text-sm font-bold text-slate-900">À faire aujourd&apos;hui</h2>
@@ -385,10 +385,6 @@ export default async function DashboardPage() {
           )}
         </section>
 
-        {/* Tâches quotidiennes — checklist cochée à la main (cf. discussion 2026-08-27) */}
-        <div className="flex min-h-[300px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <TachesQuotidiennesCard tachesInitiales={tachesQuotidiennes} />
-        </div>
       </div>
 
       {/* Pages à travailler (menu : badge « à travailler ») */}
