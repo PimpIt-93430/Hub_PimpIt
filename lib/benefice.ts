@@ -2,12 +2,14 @@ import { debutJourFrance } from '@/lib/dateFrance';
 import { depensesMetaParJour, metaAdsConfigure } from '@/lib/meta-ads';
 import { ventesSiteParJour, type JourSite } from '@/lib/shopify';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
+import { depensesTikTokAdsParJour, tiktokAdsConnecte } from '@/lib/tiktok-ads';
 
 /** Gain net HT par jour, site et TikTok Shop (2026-12-16) — page Bénéfice par jour et accueil.
- * Pas les pop-ups ni les charges fixes, ni la pub payée par carte (TikTok Ads / Snap, arrêtées).
+ * Pas les pop-ups ni les charges fixes, ni Snap. Pub TikTok Ads (GMV Max compris) au jour près par
+ * l'API TikTok Ads une fois connectée (lib/tiktok-ads.ts), sinon non comptée.
  * - Site : ventes HT − frais de paiement − produits et emballage − envois − pub Meta (API).
  * - TikTok : versé par TikTok (relevé réel, sinon estimé ; commissions et affiliés déjà retirés)
- *   − TVA des ventes − produits et emballage − envois.
+ *   − TVA des ventes − produits et emballage − envois − pub TikTok Ads.
  * Réservé aux admins (fonction rentabilite_tiktok_jours, migration 0157). */
 
 // Mêmes coûts HT que TikTok — Analyse (HYPOTHESES_DEFAUT).
@@ -43,6 +45,7 @@ export type Chiffres = {
   tkProduits: number;
   tkEmballage: number;
   tkEnvoi: number;
+  tkPub: number; // pub TikTok Ads (GMV Max compris), API TikTok Ads
   gainTikTok: number;
   benefice: number;
 };
@@ -50,7 +53,8 @@ export type Chiffres = {
 export type ResultatBenefice = {
   lignes: { jour: string; tkEstime: boolean; chiffres: Chiffres }[];
   total: Chiffres;
-  erreurs: { meta?: string; site?: string; tiktok?: string };
+  erreurs: { meta?: string; site?: string; tiktok?: string; tiktokAds?: string };
+  tiktokAdsBranche: boolean;
   derniereCommandeTikTok?: string;
 };
 
@@ -61,13 +65,15 @@ export async function calculerBenefices(jours: string[]): Promise<ResultatBenefi
   const depuis = debutJourFrance(new Date(`${premierJour}T12:00:00Z`)).toISOString();
 
   const supabase = await creerClientSupabaseServeur();
-  const [tiktokRes, derniereRes, site, meta] = await Promise.all([
+  const tiktokAdsBranche = !!(await tiktokAdsConnecte().catch(() => null));
+  const [tiktokRes, derniereRes, site, meta, pubTikTok] = await Promise.all([
     supabase.rpc('rentabilite_tiktok_jours', { p_depuis: premierJour }),
     supabase.from('tiktok_commandes').select('cree_le').order('cree_le', { ascending: false }).limit(1).maybeSingle(),
     ventesSiteParJour(depuis).catch((e: Error) => e),
     metaAdsConfigure()
       ? depensesMetaParJour(premierJour, aujourdhui).catch((e: Error) => e)
       : Promise.resolve(new Error('accès Meta pas branché (META_ADS_TOKEN / META_AD_ACCOUNT_ID sur Railway).')),
+    tiktokAdsBranche ? depensesTikTokAdsParJour(premierJour, aujourdhui).catch((e: Error) => e) : Promise.resolve(new Map<string, number>()),
   ]);
 
   const tiktok = new Map<string, Record<string, number>>();
@@ -78,6 +84,7 @@ export async function calculerBenefices(jours: string[]): Promise<ResultatBenefi
   }
   const ventesSite: Map<string, JourSite> = site instanceof Error ? new Map() : site;
   const pubMeta: Map<string, number> = meta instanceof Error ? new Map() : meta;
+  const pubTikTokJour: Map<string, number> = pubTikTok instanceof Error ? new Map() : pubTikTok;
 
   const lignes = jours.map((jour) => {
     const s = ventesSite.get(jour) ?? VIDE_SITE;
@@ -98,7 +105,8 @@ export async function calculerBenefices(jours: string[]): Promise<ResultatBenefi
     const tkProduits = coutProduits({ commandes: tkCommandes, pins: v('pins'), pinsPacks: v('pins_packs'), crocs: v('crocs'), fourrures: v('fourrures') });
     const tkEmballage = tkCommandes * COUT.emballageParColis;
     const tkEnvoi = tkCommandes * COUT.envoiParColis;
-    const gainTikTok = tkEncaisse - tkTva - tkProduits - tkEmballage - tkEnvoi;
+    const tkPub = pubTikTokJour.get(jour) ?? 0;
+    const gainTikTok = tkEncaisse - tkTva - tkProduits - tkEmballage - tkEnvoi - tkPub;
 
     const chiffres: Chiffres = {
       siteVentes: s.ventes,
@@ -117,6 +125,7 @@ export async function calculerBenefices(jours: string[]): Promise<ResultatBenefi
       tkProduits,
       tkEmballage,
       tkEnvoi,
+      tkPub,
       gainTikTok,
       benefice: gainSite + gainTikTok,
     };
@@ -134,7 +143,9 @@ export async function calculerBenefices(jours: string[]): Promise<ResultatBenefi
       meta: meta instanceof Error ? meta.message : undefined,
       site: site instanceof Error ? site.message : undefined,
       tiktok: tiktokRes.error?.message,
+      tiktokAds: pubTikTok instanceof Error ? pubTikTok.message : undefined,
     },
+    tiktokAdsBranche,
     derniereCommandeTikTok: (derniereRes.data?.cree_le as string | undefined) ?? undefined,
   };
 }
