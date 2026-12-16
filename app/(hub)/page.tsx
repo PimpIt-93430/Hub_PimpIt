@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
-import { debutJourFrance, debutMoisFrance } from '@/lib/dateFrance';
+import { calculerBenefices } from '@/lib/benefice';
+import { dateDuJourFrance, debutJourFrance, debutMoisFrance } from '@/lib/dateFrance';
 import { ventesShopifyDepuis } from '@/lib/shopify';
 import { determinerRoleHub } from '@/lib/roles';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
@@ -121,6 +122,7 @@ export default async function DashboardPage() {
     { data: commandesPopUpRecentes },
     tachesQuotidiennes,
     { data: syncSumUp },
+    beneficeJour,
   ] = await Promise.all([
     estAdmin ? supabase.from('pop_ups').select('id, nom').order('nom') : requetePopUpVide,
     estAdmin ? supabase.from('sumup_emails_pop_up').select('email, pop_up_id') : requetePopUpVide,
@@ -165,6 +167,8 @@ export default async function DashboardPage() {
     estAdmin
       ? supabase.from('ventes_sumup_sync_etat').select('derniere_execution_le, ok, message, declenche_par').eq('id', true).maybeSingle()
       : requetePopUpVide,
+    // Gain net HT du jour, site et TikTok (lib/benefice.ts, page Bénéfice par jour) — admins seulement.
+    estAdmin ? calculerBenefices([dateDuJourFrance()]).then((r) => r.lignes[0].chiffres).catch(() => null) : Promise.resolve(null),
   ]);
 
   // Chiffres du jour séparés par pop-up (cf. discussion 2026-08-27 : "séparer les pop up"), et par
@@ -207,7 +211,8 @@ export default async function DashboardPage() {
     (ventesSumup ?? []).filter((v) => v.statut === 'SUCCESSFUL').reduce((s, v) => s + v.montant, 0) +
     (ventesEspeces ?? []).filter((v) => v.statut === 'confirmee').reduce((s, v) => s + v.montant, 0) +
     ventesShopifyJour.shopify +
-    ventesShopifyJour.tiktok;
+    // TikTok : commandes TikTok importées (même chiffre que la carte TikTok Shop) quand on les a.
+    (beneficeJour ? beneficeJour.tkVentes : ventesShopifyJour.tiktok);
 
   const caMois =
     (ventesMoisSumup ?? []).filter((v) => v.statut === 'SUCCESSFUL').reduce((s, v) => s + v.montant, 0) +
@@ -292,10 +297,20 @@ export default async function DashboardPage() {
               <div className="flex flex-col justify-center rounded-2xl bg-sky-50 p-5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">Shopify</p>
                 <p className="mt-2 text-2xl font-bold text-sky-900">{formatMontant(ventesShopifyJour.shopify)}</p>
+                {beneficeJour && (
+                  <Link href="/rentabilite" className="mt-1 text-sm font-semibold text-sky-800 hover:underline">
+                    Gain net HT : <span className={beneficeJour.gainSite >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainSite)}</span>
+                  </Link>
+                )}
               </div>
               <div className="flex flex-col justify-center rounded-2xl bg-violet-50 p-5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">TikTok Shop</p>
-                <p className="mt-2 text-2xl font-bold text-violet-900">{formatMontant(ventesShopifyJour.tiktok)}</p>
+                <p className="mt-2 text-2xl font-bold text-violet-900">{formatMontant(beneficeJour ? beneficeJour.tkVentes : ventesShopifyJour.tiktok)}</p>
+                {beneficeJour && (
+                  <Link href="/rentabilite" className="mt-1 text-sm font-semibold text-violet-800 hover:underline">
+                    Gain net HT : <span className={beneficeJour.gainTikTok >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainTikTok)}</span>
+                  </Link>
+                )}
               </div>
               {estAdmin && (
                 <div className="flex flex-col justify-center rounded-2xl bg-amber-50 p-5">
