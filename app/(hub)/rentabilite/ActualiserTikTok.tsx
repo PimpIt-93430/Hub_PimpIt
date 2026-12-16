@@ -3,9 +3,11 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
-import { etapeImportAction, type EtatImport } from '../tiktok-shop/analyse/actions';
+import type { EtatMajRapide } from '@/lib/tiktok';
 
-/** À l'ouverture de la page, récupère les dernières commandes TikTok (même import que « Mettre à jour
+import { etapeMajTikTokAction } from './actions';
+
+/** À l'ouverture de la page, récupère les dernières commandes TikTok (seulement ce qui a changé depuis le dernier passage, cf. majRapideTikTok — pas « Mettre à jour
  * l'historique » sur TikTok — Analyse), puis recharge les chiffres. La page s'affiche tout de suite
  * avec ce qui est déjà importé. */
 export default function ActualiserTikTok() {
@@ -19,9 +21,9 @@ export default function ActualiserTikTok() {
     lance.current = true;
     (async () => {
       try {
-        let e: EtatImport | null = null;
+        let e: EtatMajRapide | null = null;
         for (let i = 0; i < 60; i++) {
-          const r: { termine: boolean; etat: EtatImport } = await etapeImportAction(e);
+          const r = await etapeMajTikTokAction(e);
           if (r.termine) break;
           e = r.etat;
         }

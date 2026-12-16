@@ -225,14 +225,20 @@ function detailPaiement(x: any) {
 }
 
 /** Importe une page de commandes (≤ 100) d'une boutique et renvoie le jeton de page suivante. */
-export async function importerPageCommandes(shopId: string, shopCipher: string, pageToken?: string, depuisUnix?: number) {
+export async function importerPageCommandes(
+  shopId: string,
+  shopCipher: string,
+  pageToken?: string,
+  depuisUnix?: number,
+  filtre: 'creation' | 'maj' = 'creation',
+) {
   const data = await appelTikTok<{ orders?: any[]; next_page_token?: string; total_count?: number }>(
     'POST',
     '/order/202309/orders/search',
     {
       shopCipher,
-      query: { page_size: 100, page_token: pageToken, sort_field: 'create_time', sort_order: 'ASC' },
-      corps: depuisUnix ? { create_time_ge: depuisUnix } : {},
+      query: { page_size: 100, page_token: pageToken, sort_field: filtre === 'maj' ? 'update_time' : 'create_time', sort_order: 'ASC' },
+      corps: depuisUnix ? (filtre === 'maj' ? { update_time_ge: depuisUnix } : { create_time_ge: depuisUnix }) : {},
     },
   );
   const lignes = (data.orders ?? []).map((o) => ({
@@ -425,4 +431,61 @@ export async function importerHistorique(etat?: EtatImportTikTok) {
     etat: { shopIndex: e.shopIndex + 1, phase: 'commandes' as const, pageToken: null, depuis: null },
     message: `${pays} : terminé.`,
   };
+}
+
+// ---------- Mise à jour rapide (page Bénéfice par jour, 2026-12-16) ----------
+
+export type EtatMajRapide = { shopIndex: number; phase: 'commandes' | 'finances'; pageToken: string | null; depuis: number | null };
+
+/** Boutiques, France en premier (presque toutes les ventes). */
+async function boutiquesFranceDabord() {
+  return (await boutiques()).sort((a, b) => (a.region === 'FR' ? -1 : b.region === 'FR' ? 1 : 0));
+}
+
+/** Ne relit que les commandes modifiées (nouvelles, payées, annulées, expédiées…) depuis le dernier
+ * passage sur chaque boutique, au lieu de 30 jours de commandes. Rien si le dernier passage date de
+ * moins de 3 minutes. Les relevés de paiement (France) ne sont relus qu'une fois toutes les 12 h, et
+ * la pub Qonto reste sur TikTok — Analyse. Une page par appel, comme importerHistorique. */
+export async function majRapideTikTok(etat?: EtatMajRapide): Promise<{ termine: boolean; etat: EtatMajRapide; nouvelles: number }> {
+  const supabase = await creerClientSupabaseServeur();
+  const liste = await boutiquesFranceDabord();
+  const e: EtatMajRapide = etat ?? { shopIndex: 0, phase: 'commandes', pageToken: null, depuis: null };
+  const maintenant = Math.floor(Date.now() / 1000);
+
+  if (!etat) {
+    const { data } = await supabase.from('tiktok_commandes').select('importe_le').order('importe_le', { ascending: false }).limit(1).maybeSingle();
+    if (data?.importe_le && maintenant - new Date(data.importe_le).getTime() / 1000 < 180) return { termine: true, etat: e, nouvelles: 0 };
+  }
+
+  const b = liste[e.shopIndex];
+  if (!b) return { termine: true, etat: e, nouvelles: 0 };
+
+  if (e.phase === 'commandes') {
+    let depuis = e.depuis;
+    if (depuis === null) {
+      const { data } = await supabase
+        .from('tiktok_commandes')
+        .select('importe_le')
+        .eq('shop_id', b.shop_id)
+        .order('importe_le', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      // 1 h de marge ; boutique jamais importée : 30 jours.
+      depuis = data?.importe_le ? Math.floor(new Date(data.importe_le).getTime() / 1000) - 3600 : maintenant - 30 * JOUR;
+    }
+    const r = await importerPageCommandes(b.shop_id, b.shop_cipher, e.pageToken ?? undefined, depuis, 'maj');
+    if (r.suivant) return { termine: false, etat: { ...e, depuis, pageToken: r.suivant }, nouvelles: r.importees };
+    // Relevés : seulement pour la France, et au plus une fois toutes les 12 h.
+    if (b.region === 'FR') {
+      const { data } = await supabase.from('tiktok_transactions').select('importe_le').order('importe_le', { ascending: false }).limit(1).maybeSingle();
+      if (!data?.importe_le || maintenant - new Date(data.importe_le).getTime() / 1000 > 12 * 3600) {
+        return { termine: false, etat: { ...e, phase: 'finances', pageToken: null, depuis: maintenant - 20 * JOUR }, nouvelles: r.importees };
+      }
+    }
+    return { termine: false, etat: { shopIndex: e.shopIndex + 1, phase: 'commandes', pageToken: null, depuis: null }, nouvelles: r.importees };
+  }
+
+  const f = await importerPageReleves(b.shop_cipher, e.depuis ?? maintenant - 20 * JOUR, e.pageToken ?? undefined);
+  if (f.suivant) return { termine: false, etat: { ...e, pageToken: f.suivant }, nouvelles: 0 };
+  return { termine: false, etat: { shopIndex: e.shopIndex + 1, phase: 'commandes', pageToken: null, depuis: null }, nouvelles: 0 };
 }
