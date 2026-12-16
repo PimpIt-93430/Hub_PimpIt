@@ -103,6 +103,7 @@ const CATEGORIES: CategorieNav[] = [
     couleur: 'emerald',
     liens: [
       { href: '/ventes', label: 'Ventes', icone: '💰' },
+      { href: '/rentabilite', label: 'Rentabilité par jour', icone: '📈', admin: true },
       { href: '/tresorerie', label: 'Trésorerie', icone: '🏦' },
       { href: '/charges-recettes', label: 'Charges & recettes', icone: '⚖️' },
       { href: '/trou', label: 'Trou', icone: '🕳️' },

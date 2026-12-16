@@ -656,6 +656,30 @@ export async function ventesShopifyDepuis(depuisIso: string): Promise<{ shopify:
   return { shopify, tiktok };
 }
 
+/** Ventes payées du site (hors commandes TikTok synchronisées) par jour à Paris (clé « AAAA-MM-JJ »)
+ * depuis `depuisIso` — page Rentabilité (2026-12-16). Même filtre que ventesShopifyDepuis. */
+export async function ventesSiteParJour(depuisIso: string): Promise<Map<string, number>> {
+  const token = await getToken();
+  const parJour = new Map<string, number>();
+  const jourParis = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
+  let url: string | null =
+    `${BASE_URL}/orders.json?status=any&financial_status=paid&created_at_min=${encodeURIComponent(depuisIso)}&fields=source_name,total_price,created_at&limit=250`;
+  while (url) {
+    const res: Response = await shopifyRawFetch(url, token);
+    if (!res.ok) throw new Error(`Shopify API ${res.status}: ${await res.text()}`);
+    const data = await res.json();
+    for (const o of data.orders ?? []) {
+      if (o.source_name === 'tiktok') continue;
+      const jour = jourParis.format(new Date(o.created_at));
+      parJour.set(jour, (parJour.get(jour) ?? 0) + (Number(o.total_price) || 0));
+    }
+    const link = res.headers.get('link') ?? '';
+    const next = link.match(/<([^>]+)>;\s*rel="next"/);
+    url = next ? next[1] : null;
+  }
+  return parJour;
+}
+
 export async function shopifyFetchAll<T = unknown>(endpoint: string, key: string): Promise<T[]> {
   const token = await getToken();
   let results: T[] = [];
