@@ -7,6 +7,7 @@ import { creerClientSupabaseServeur } from '@/lib/supabase/server';
 import { paginerToutesLesLignes } from '@/lib/supabase/pagination';
 import { chargerTachesQuotidiennes } from './taches-quotidiennes-actions';
 import { TachesQuotidiennesCard } from './TachesQuotidiennesCard';
+import { BandeauPilotage } from './BandeauPilotage';
 
 // Le tableau de bord doit toujours refléter l'instant présent (cf. discussion 2026-08-27 : "à
 // chaque fois qu'on clique dessus ça actualise les chiffres") — sans ça, Next.js peut resservir un
@@ -252,6 +253,8 @@ export default async function DashboardPage() {
       <p className="mb-6 text-sm text-slate-400">
         {profil?.nom_complet ? `Bonjour ${profil.nom_complet.split(' ')[0]} — ` : ''}vue d&apos;ensemble du jour.
       </p>
+
+      {estAdmin && <BandeauPilotage />}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* Chiffres de la journée — carte principale du tableau de bord, cf. discussion 2026-08-27

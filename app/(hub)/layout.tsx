@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 
 import { DeconnexionBouton } from '@/components/DeconnexionBouton';
 import { determinerRoleHub } from '@/lib/roles';
+import { creerClientSupabaseServeur } from '@/lib/supabase/server';
 import { definirApercuProfil } from './profil/actions';
 import { SidebarNav, type CategorieNav } from './SidebarNav';
 
@@ -13,6 +14,8 @@ const ACCUEIL = { href: '/', label: 'Tableau de bord', icone: '🏠' };
 // page) ne le voyait donc pas au premier coup d'œil comme un admin habitué à cliquer dessus —
 // toujours visible en haut évite ce piège, pour tout le monde de la même façon.
 const COMMANDES_SHOPIFY = { href: '/commandes-shopify', label: 'Commandes Shopify', icone: '🛒' };
+// Assistant (2026-12-11, objectif « l'assistant qui fait tout ») : ce qu'il prépare attend ici ta validation.
+const ASSISTANT = { href: '/assistant', label: 'Assistant — À valider', icone: '🤖' };
 
 /** Menu en catégories par pôle d'activité (cf. discussion 2026-08-27, réorganisé le 2026-08-28 :
  * Logistique = commandes uniquement, Pop up = tout ce qui concerne les lieux de vente) plutôt qu'un
@@ -21,8 +24,23 @@ const COMMANDES_SHOPIFY = { href: '/commandes-shopify', label: 'Commandes Shopif
  * vide affichée. Profil est volontairement hors catégorie (cf. rendu plus bas, à côté de
  * Déconnexion) : c'est personnel, pas un pôle d'activité. */
 const CATEGORIES: CategorieNav[] = [
+  // Refonte du 2026-12-11 (branche nuit) : menu regroupé par métier. `id` est stable et sert aux
+  // règles de rôle ci-dessous ; `titre` n'est que l'affichage. `admin: true` = lien caché aux
+  // autres rôles (la page appelle de toute façon exigerAdmin).
   {
-    titre: 'Gestion des produits',
+    id: 'tiktok',
+    titre: 'TikTok',
+    icone: '🎵',
+    couleur: 'pink',
+    liens: [
+      { href: '/tiktok-shop', label: 'Fiches TikTok', icone: '🎵' },
+      { href: '/tiktok-shop/analyse', label: 'Analyse & rentabilité', icone: '📊', admin: true },
+      { href: '/tiktok-shop/createurs', label: 'Créateurs (affiliés)', icone: '🤝', admin: true },
+    ],
+  },
+  {
+    id: 'produits',
+    titre: 'Produits',
     icone: '📌',
     couleur: 'indigo',
     liens: [
@@ -31,12 +49,20 @@ const CATEGORIES: CategorieNav[] = [
       { href: '/pins-prix', label: "Prix des pin's", icone: '💶' },
       { href: '/packs', label: "Packs de pin's", icone: '🎁' },
       { href: '/profil-expedition', label: "Profil d'expédition", icone: '🚚' },
-      { href: '/tiktok-shop', label: 'TikTok Shop', icone: '🎵' },
-      { href: '/tiktok-shop/analyse', label: 'TikTok — Analyse', icone: '📊' },
-      { href: '/statistiques-site', label: 'Statistiques site', icone: '📈' },
     ],
   },
   {
+    id: 'site',
+    titre: 'Site & clients',
+    icone: '🌐',
+    couleur: 'sky',
+    liens: [
+      { href: '/statistiques-site', label: 'Statistiques site', icone: '📈' },
+      { href: '/mails', label: 'Mails (remplace Brevo)', icone: '✉️', admin: true },
+    ],
+  },
+  {
+    id: 'logistique',
     titre: 'Logistique',
     icone: '🚚',
     couleur: 'sky',
@@ -47,6 +73,7 @@ const CATEGORIES: CategorieNav[] = [
     ],
   },
   {
+    id: 'popup',
     titre: 'Pop up',
     icone: '🏪',
     couleur: 'amber',
@@ -57,7 +84,8 @@ const CATEGORIES: CategorieNav[] = [
     ],
   },
   {
-    titre: 'Planning & RH',
+    id: 'equipe',
+    titre: 'Équipe',
     icone: '📅',
     couleur: 'violet',
     liens: [
@@ -69,7 +97,8 @@ const CATEGORIES: CategorieNav[] = [
     ],
   },
   {
-    titre: 'Finance',
+    id: 'finance',
+    titre: 'Argent',
     icone: '💰',
     couleur: 'emerald',
     liens: [
@@ -77,6 +106,7 @@ const CATEGORIES: CategorieNav[] = [
       { href: '/tresorerie', label: 'Trésorerie', icone: '🏦' },
       { href: '/charges-recettes', label: 'Charges & recettes', icone: '⚖️' },
       { href: '/trou', label: 'Trou', icone: '🕳️' },
+      { href: '/pubs', label: 'Pubs (Meta, Snap, TikTok)', icone: '📣', admin: true },
     ],
   },
   // "Commercial" (Clients, Tâches, Recommandations) et les autres écrans Shopify/Airtable mis de
@@ -84,6 +114,16 @@ const CATEGORIES: CategorieNav[] = [
   // sur le disque (app/(hub)/produits, sabots, sabots-custom, produits-complementaires, clients,
   // taches, recommandations) — à rajouter ici en nouvelle catégorie le jour où ils sont repris.
 ];
+
+async function compterAValider(): Promise<number> {
+  try {
+    const supabase = await creerClientSupabaseServeur();
+    const { count } = await supabase.from('agent_taches').select('id', { count: 'exact', head: true }).eq('statut', 'a_valider');
+    return count ?? 0;
+  } catch {
+    return 0; // jamais bloquer tout le Hub pour un compteur
+  }
+}
 
 /** Le Hub s'ouvre à trois rôles — cf. discussion 2026-08-29 : l'admin (accès complet), "local"
  * (l'équipe qui travaille au local, cf. determinerRoleHub) qui voit tout SAUF Finance, Export
@@ -102,25 +142,30 @@ export default async function HubLayout({ children }: { children: React.ReactNod
   const estChiffres = role === 'chiffres';
   const seulementPlanning = (liens: CategorieNav['liens']) => liens.filter((l) => l.href === '/planning');
   // Droit "voir les chiffres de tous les pop-ups" (migration 0128) : Finance réduit à Ventes.
-  const financeVentes = CATEGORIES.filter((c) => c.titre === 'Finance').map((c) => ({
+  const financeVentes = CATEGORIES.filter((c) => c.id === 'finance').map((c) => ({
     ...c,
     liens: c.liens.filter((l) => l.href === '/ventes'),
   }));
+  const sansLiensAdmin = (cats: CategorieNav[]) =>
+    cats.map((c) => ({ ...c, liens: c.liens.filter((l) => !l.admin) })).filter((c) => c.liens.length);
   const categories = estAdmin
     ? CATEGORIES
     : estComptable
-      ? CATEGORIES.filter((c) => c.titre === 'Planning & RH').map((c) => ({ ...c, liens: seulementPlanning(c.liens) }))
+      ? CATEGORIES.filter((c) => c.id === 'equipe').map((c) => ({ ...c, liens: seulementPlanning(c.liens) }))
       : estChiffres
         ? financeVentes
         : [
-            ...CATEGORIES.filter((c) => c.titre !== 'Finance').map((c) =>
-              c.titre === 'Planning & RH' ? { ...c, liens: seulementPlanning(c.liens) } : c,
+            ...sansLiensAdmin(CATEGORIES.filter((c) => c.id !== 'finance')).map((c) =>
+              c.id === 'equipe' ? { ...c, liens: seulementPlanning(c.liens) } : c,
             ),
             ...(profil?.voir_chiffres_tous_popups ? financeVentes : []),
           ];
   // Pas de "Tableau de bord" ni "Commandes Shopify" pour un comptable (ni pour le rôle 'chiffres') :
   // le middleware le renverrait de toute façon ailleurs, autant ne pas afficher des liens morts.
-  const epingles = estComptable || estChiffres ? [] : [ACCUEIL, COMMANDES_SHOPIFY];
+  const epingles = estComptable || estChiffres ? [] : estAdmin ? [ACCUEIL, ASSISTANT, COMMANDES_SHOPIFY] : [ACCUEIL, COMMANDES_SHOPIFY];
+
+  // Refonte 2026-12-11 : rappel permanent de ce que l'assistant a préparé.
+  const aValider = estAdmin ? await compterAValider() : 0;
 
   const nomAffiche = profil?.nom_complet ?? profil?.email ?? '';
   const initiale = (profil?.nom_complet || profil?.email || '?').slice(0, 1).toUpperCase();
@@ -168,7 +213,15 @@ export default async function HubLayout({ children }: { children: React.ReactNod
           {/* Barre du haut — recherche à venir une fois qu'il y aura quelque chose de pertinent à
               chercher (cf. discussion 2026-08-27) : pour l'instant juste le raccourci profil, pas
               de contrôle qui ferait semblant de marcher. */}
-          <header className="flex h-16 shrink-0 items-center justify-end border-b border-slate-200 bg-white px-8 print:hidden">
+          <header className="flex h-16 shrink-0 items-center justify-end gap-3 border-b border-slate-200 bg-white px-8 print:hidden">
+            {aValider > 0 && (
+              <Link
+                href="/assistant"
+                className="flex items-center gap-2 rounded-full bg-pink-50 px-3 py-1.5 text-sm font-semibold text-pink-700 ring-1 ring-pink-200 hover:bg-pink-100"
+              >
+                🤖 {aValider} à valider
+              </Link>
+            )}
             <Link href="/profil" className="flex items-center gap-2.5 rounded-xl py-1.5 pl-1.5 pr-3 hover:bg-slate-50">
               <span
                 className="flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold text-white"
