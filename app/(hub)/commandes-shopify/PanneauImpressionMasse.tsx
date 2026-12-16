@@ -305,6 +305,7 @@ export function PanneauImpressionMasse({
   // lot suivant attend la fin du précédent. Les échecs reviennent avec leur vrai message.
   const lancer = async () => {
     if (!expediteur) return;
+    setEnvoiApp('aucun');
     setEtape('traitement');
     for (let i = 0; i < eligibles.length; i += TAILLE_LOT) {
       const lot = eligibles.slice(i, i + TAILLE_LOT);
@@ -424,6 +425,15 @@ export function PanneauImpressionMasse({
     ];
     envoyerVersApp([...imprimees, ...aFaireSurSendcloud]);
   };
+
+  // Retour utilisateur du 2026-12-16 : 77 commandes imprimées le matin n'étaient jamais arrivées
+  // dans l'appli, car l'envoi n'avait lieu qu'au clic sur « Ouvrir le PDF » (bouton absent si la
+  // fusion échoue, ou PDF ouvert autrement). Désormais l'envoi part tout seul dès la fin du lot ;
+  // le bouton ne renvoie plus que si l'envoi a échoué (l'envoi ne duplique jamais une commande).
+  useEffect(() => {
+    if (etape === 'termine' && envoiApp === 'aucun') envoyerLotVersApp();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [etape]);
 
   const nbSucces = [...resultats.values()].filter((r) => r.statut === 'succes').length;
   const nbEchecs = [...resultats.values()].filter((r) => r.statut === 'echec').length;
@@ -595,6 +605,24 @@ export function PanneauImpressionMasse({
                   <p className="text-sm font-semibold text-slate-700">
                     {nbSucces} créée{nbSucces > 1 ? 's' : ''}
                     {nbEchecs > 0 && `, ${nbEchecs} échec${nbEchecs > 1 ? 's' : ''}`}
+                    {envoiApp !== 'aucun' && (
+                      <span
+                        className={`ml-2 text-xs font-semibold ${
+                          envoiApp === 'echec' ? 'text-red-600' : envoiApp === 'ok' ? 'text-emerald-600' : 'text-slate-400'
+                        }`}
+                      >
+                        {envoiApp === 'en_cours' ? "· Envoi à l'appli…" : envoiApp === 'ok' ? "· ✓ Envoyées à l'appli" : ''}
+                      </span>
+                    )}
+                    {envoiApp === 'echec' && (
+                      <button
+                        type="button"
+                        onClick={envoyerLotVersApp}
+                        className="ml-2 text-xs font-bold text-red-600 underline"
+                      >
+                        Échec de l&apos;envoi à l&apos;appli — renvoyer
+                      </button>
+                    )}
                   </p>
                   {nbSucces > 0 &&
                     (fusionEnCours ? (
@@ -613,24 +641,13 @@ export function PanneauImpressionMasse({
                             {pdfFusionEchecs} non incluse{pdfFusionEchecs > 1 ? 's' : ''}
                           </span>
                         )}
-                        {envoiApp !== 'aucun' && (
-                          <span
-                            className={`text-xs font-semibold ${
-                              envoiApp === 'echec' ? 'text-red-600' : envoiApp === 'ok' ? 'text-emerald-600' : 'text-slate-400'
-                            }`}
-                          >
-                            {envoiApp === 'en_cours'
-                              ? "Envoi à l'appli…"
-                              : envoiApp === 'ok'
-                                ? "✓ Envoyées à l'appli"
-                                : "Échec de l'envoi à l'appli — reclique"}
-                          </span>
-                        )}
                         <a
                           href={pdfFusionUrl}
                           target="_blank"
                           rel="noreferrer"
-                          onClick={envoyerLotVersApp}
+                          onClick={() => {
+                            if (envoiApp === 'echec' || envoiApp === 'aucun') envoyerLotVersApp();
+                          }}
                           className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                         >
                           Ouvrir le PDF ({pdfFusionPages} étiquette{pdfFusionPages > 1 ? 's' : ''})
