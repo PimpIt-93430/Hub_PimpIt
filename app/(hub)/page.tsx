@@ -6,6 +6,7 @@ import { ventesShopifyDepuis } from '@/lib/shopify';
 import { determinerRoleHub } from '@/lib/roles';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
 import { paginerToutesLesLignes } from '@/lib/supabase/pagination';
+import { PAGES_A_TRAVAILLER } from './menu';
 import { chargerTachesQuotidiennes } from './taches-quotidiennes-actions';
 import { TachesQuotidiennesCard } from './TachesQuotidiennesCard';
 
@@ -25,50 +26,6 @@ function tempsRelatif(iso: string): string {
   const heures = Math.floor(minutes / 60);
   if (heures < 24) return `il y a ${heures} h`;
   return `il y a ${Math.floor(heures / 24)} j`;
-}
-
-const COULEURS_CARTE = {
-  indigo: { chip: 'bg-indigo-50 text-indigo-600' },
-  emerald: { chip: 'bg-emerald-50 text-emerald-600' },
-  violet: { chip: 'bg-violet-50 text-violet-600' },
-  amber: { chip: 'bg-amber-50 text-amber-600' },
-  sky: { chip: 'bg-sky-50 text-sky-600' },
-  slate: { chip: 'bg-slate-100 text-slate-500' },
-} as const;
-
-function Carte({
-  titre,
-  icone,
-  couleur,
-  href,
-  children,
-}: {
-  titre: string;
-  icone: string;
-  couleur: keyof typeof COULEURS_CARTE;
-  href?: string;
-  children: React.ReactNode;
-}) {
-  const contenu = (
-    <>
-      <div className="mb-4 flex items-center gap-2.5">
-        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm ${COULEURS_CARTE[couleur].chip}`}>
-          {icone}
-        </span>
-        <h2 className="text-sm font-bold text-slate-900">{titre}</h2>
-        {href && <span className="ml-auto text-xs font-semibold text-slate-300">Voir tout →</span>}
-      </div>
-      <div className="flex-1">{children}</div>
-    </>
-  );
-  const classe = 'flex h-full min-h-[300px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
-  return href ? (
-    <Link href={href} className={`${classe} transition hover:border-indigo-200 hover:shadow-md`}>
-      {contenu}
-    </Link>
-  ) : (
-    <div className={classe}>{contenu}</div>
-  );
 }
 
 function EtatVide({ texte }: { texte: string }) {
@@ -123,6 +80,9 @@ export default async function DashboardPage() {
     tachesQuotidiennes,
     { data: syncSumUp },
     beneficeJour,
+    { count: nbCommandesWebAFaire },
+    { count: nbColisNonScannes },
+    { count: nbTikTokAExpedier },
   ] = await Promise.all([
     estAdmin ? supabase.from('pop_ups').select('id, nom').order('nom') : requetePopUpVide,
     estAdmin ? supabase.from('sumup_emails_pop_up').select('email, pop_up_id') : requetePopUpVide,
@@ -169,6 +129,19 @@ export default async function DashboardPage() {
       : requetePopUpVide,
     // Gain net HT du jour, site et TikTok (lib/benefice.ts, page Bénéfice par jour) — admins seulement.
     estAdmin ? calculerBenefices([dateDuJourFrance()]).then((r) => r.lignes[0].chiffres).catch(() => null) : Promise.resolve(null),
+    // « À faire aujourd'hui » (refonte 2026-12-16) : mêmes règles que l'app (Stock > Local >
+    // Commandes web) — à préparer, et colis La Poste pas scannés 6 jours après l'impression.
+    supabase.from('commandes_web').select('id', { count: 'exact', head: true }).eq('statut', 'a_faire'),
+    supabase
+      .from('commandes_web')
+      .select('id', { count: 'exact', head: true })
+      .eq('source', 'laposte')
+      .is('laposte_premier_scan_at', null)
+      .not('suivi_verifie_at', 'is', null)
+      .lt('lot_at', new Date(Date.now() - 6 * 24 * 3600 * 1000).toISOString()),
+    estAdmin
+      ? supabase.from('tiktok_commandes').select('order_id', { count: 'exact', head: true }).eq('statut', 'AWAITING_SHIPMENT')
+      : Promise.resolve({ count: null }),
   ]);
 
   // Chiffres du jour séparés par pop-up (cf. discussion 2026-08-27 : "séparer les pop up"), et par
@@ -251,123 +224,194 @@ export default async function DashboardPage() {
   evenements.sort((a, b) => new Date(b.quand).getTime() - new Date(a.quand).getTime());
   const derniersEvenements = evenements.slice(0, 5);
 
+  const aFaire = [
+    { n: nbCommandesWebAFaire ?? 0, texte: 'commande(s) web à préparer', href: '/commandes-shopify', icone: '📦', urgent: false },
+    { n: nbColisNonScannes ?? 0, texte: 'colis La Poste pas scanné(s) depuis 6 jours', href: '/commandes-shopify', icone: '⚠️', urgent: true },
+    ...(estAdmin
+      ? [{ n: nbTikTokAExpedier ?? 0, texte: 'commande(s) TikTok à expédier', href: 'https://seller-fr.tiktok.com/order', icone: '🎵', urgent: false }]
+      : []),
+  ];
+  const aFaireActifs = aFaire.filter((t) => t.n > 0);
+  const aujourdhui = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' });
+  const ventesTikTokJour = beneficeJour ? beneficeJour.tkVentes : ventesShopifyJour.tiktok;
+  const caPhysiqueJour = chiffresParPopUp.reduce((s, p) => s + p.sumup + p.appli, 0) + sumupHorsPopUp;
+
   return (
-    <div>
-      <h1 className="mb-1 text-2xl font-bold text-slate-900">Tableau de bord</h1>
-      <p className="mb-6 text-sm text-slate-400">
-        {profil?.nom_complet ? `Bonjour ${profil.nom_complet.split(' ')[0]} — ` : ''}vue d&apos;ensemble du jour.
-      </p>
+    <div className="flex flex-col gap-6">
+      {/* En-tête « Ma journée » (refonte 2026-12-16) */}
+      <div>
+        <p className="text-sm font-medium capitalize text-slate-400">{aujourdhui}</p>
+        <h1 className="mt-0.5 text-3xl font-bold tracking-tight text-slate-900">
+          {profil?.nom_complet ? `Bonjour ${profil.nom_complet.split(' ')[0]}` : 'Ma journée'}
+        </h1>
+      </div>
 
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {/* Chiffres de la journée — carte principale du tableau de bord, cf. discussion 2026-08-27
-            ("c'est le plus important") : grande, en premier, chiffres agrandis. */}
-        <div className="flex min-h-[420px] flex-col rounded-2xl border border-slate-200 bg-white p-7 shadow-sm lg:col-span-2">
-          <div className="mb-5 flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-xl text-emerald-600">💰</span>
-            <h2 className="text-lg font-bold text-slate-900">Chiffres de la journée</h2>
+      {/* Les 3 chiffres qui comptent */}
+      {estAdmin && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="rounded-2xl bg-[#15141F] p-6 text-white shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Gagné aujourd&apos;hui (HT)</p>
+            <p className={`mt-2 text-4xl font-bold ${beneficeJour && beneficeJour.benefice < 0 ? 'text-red-300' : 'text-emerald-300'}`}>
+              {beneficeJour ? formatMontant(beneficeJour.benefice) : '—'}
+            </p>
+            <Link href="/rentabilite" className="mt-2 inline-block text-xs font-semibold text-slate-400 hover:text-white">
+              Site + TikTok, après produits, envois et pubs →
+            </Link>
           </div>
-          <div className="flex flex-1 flex-col gap-3">
-            {estAdmin && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {chiffresParPopUp.map((p) => (
-                  <div key={p.nom} className="flex flex-col justify-center rounded-2xl bg-slate-50 p-5">
-                    <p className="truncate text-xs font-semibold uppercase tracking-wide text-slate-400">{p.nom}</p>
-                    <div className="mt-2 flex items-baseline gap-4">
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">SumUp</p>
-                        <p className="text-2xl font-bold text-slate-900">{formatMontant(p.sumup)}</p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Appli</p>
-                        <p className="text-2xl font-bold text-slate-900">{formatMontant(p.appli)}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {chiffresParPopUp.length === 0 && (
-                  <div className="flex flex-col justify-center rounded-2xl bg-slate-50 p-5 sm:col-span-2">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Pop-ups</p>
-                    <p className="mt-2 text-2xl font-bold text-slate-900">Aucune vente aujourd&apos;hui</p>
-                  </div>
-                )}
-              </div>
-            )}
-            <div className={`grid gap-3 ${estAdmin ? 'grid-cols-3' : 'grid-cols-2'}`}>
-              <div className="flex flex-col justify-center rounded-2xl bg-sky-50 p-5">
-                <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">Shopify</p>
-                <p className="mt-2 text-2xl font-bold text-sky-900">{formatMontant(ventesShopifyJour.shopify)}</p>
-                {beneficeJour && (
-                  <Link href="/rentabilite" className="mt-1 text-sm font-semibold text-sky-800 hover:underline">
-                    Gain net HT : <span className={beneficeJour.gainSite >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainSite)}</span>
-                  </Link>
-                )}
-              </div>
-              <div className="flex flex-col justify-center rounded-2xl bg-violet-50 p-5">
-                <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">TikTok Shop</p>
-                <p className="mt-2 text-2xl font-bold text-violet-900">{formatMontant(beneficeJour ? beneficeJour.tkVentes : ventesShopifyJour.tiktok)}</p>
-                {beneficeJour && (
-                  <Link href="/rentabilite" className="mt-1 text-sm font-semibold text-violet-800 hover:underline">
-                    Gain net HT : <span className={beneficeJour.gainTikTok >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainTikTok)}</span>
-                  </Link>
-                )}
-              </div>
-              {estAdmin && (
-                <div className="flex flex-col justify-center rounded-2xl bg-amber-50 p-5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">SumUp hors pop-up</p>
-                  <p className="mt-2 text-2xl font-bold text-amber-900">{formatMontant(sumupHorsPopUp)}</p>
-                </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CA du jour · tous canaux</p>
+            <p className="mt-2 text-4xl font-bold text-slate-900">{formatMontant(caJour)}</p>
+          </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CA du mois · tous canaux</p>
+            <p className="mt-2 text-4xl font-bold text-slate-900">{formatMontant(caMois)}</p>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* En ligne */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-4 flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sm">🌐</span>
+            <h2 className="text-sm font-bold text-slate-900">En ligne aujourd&apos;hui</h2>
+            <span className="ml-auto text-sm font-bold text-slate-900">{formatMontant(ventesShopifyJour.shopify + ventesTikTokJour)}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-sky-50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">Site Shopify</p>
+              <p className="mt-1 text-2xl font-bold text-sky-900">{formatMontant(ventesShopifyJour.shopify)}</p>
+              {beneficeJour && (
+                <p className="mt-1 text-xs font-semibold text-sky-800">
+                  Gain net HT{' '}
+                  <span className={beneficeJour.gainSite >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainSite)}</span>
+                </p>
               )}
             </div>
-            {estAdmin && (
-              <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="flex flex-col justify-center rounded-2xl bg-sky-50 p-6">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">CA du jour (tous canaux)</p>
-                  <p className="mt-2 text-4xl font-bold text-sky-800">{formatMontant(caJour)}</p>
-                </div>
-                <div className="flex flex-col justify-center rounded-2xl bg-emerald-50 p-6">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">CA du mois (tous canaux)</p>
-                  <p className="mt-2 text-4xl font-bold text-emerald-800">{formatMontant(caMois)}</p>
-                </div>
-              </div>
-            )}
+            <div className="rounded-xl bg-pink-50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-pink-700">TikTok Shop</p>
+              <p className="mt-1 text-2xl font-bold text-pink-900">{formatMontant(ventesTikTokJour)}</p>
+              {beneficeJour && (
+                <p className="mt-1 text-xs font-semibold text-pink-800">
+                  Gain net HT{' '}
+                  <span className={beneficeJour.gainTikTok >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainTikTok)}</span>
+                </p>
+              )}
+            </div>
           </div>
-          {estAdmin && (
+        </section>
+
+        {/* Physique */}
+        {estAdmin && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-sm">🏪</span>
+              <h2 className="text-sm font-bold text-slate-900">Pop-ups aujourd&apos;hui</h2>
+              <span className="ml-auto text-sm font-bold text-slate-900">{formatMontant(caPhysiqueJour)}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {chiffresParPopUp.map((p) => (
+                <div key={p.nom} className="rounded-xl bg-amber-50/60 p-4">
+                  <p className="truncate text-xs font-semibold uppercase tracking-wide text-amber-800">{p.nom}</p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">{formatMontant(p.sumup + p.appli)}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    SumUp {formatMontant(p.sumup)} · Appli {formatMontant(p.appli)}
+                  </p>
+                </div>
+              ))}
+              {sumupHorsPopUp > 0 && (
+                <div className="rounded-xl bg-slate-50 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">SumUp hors pop-up</p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">{formatMontant(sumupHorsPopUp)}</p>
+                </div>
+              )}
+              {chiffresParPopUp.length === 0 && sumupHorsPopUp === 0 && (
+                <p className="col-span-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Aucune vente en pop-up pour l&apos;instant.</p>
+              )}
+            </div>
             <p className={`mt-4 flex items-center gap-1.5 text-xs font-medium ${syncSumUpEnPanne ? 'text-red-500' : 'text-slate-400'}`}>
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${syncSumUpEnPanne ? 'bg-red-500' : 'bg-emerald-500'}`} />
               {syncSumUp
                 ? `Synchro SumUp ${syncSumUp.ok ? '' : '(échec) '}— ${tempsRelatif(syncSumUp.derniere_execution_le)}`
                 : 'Synchro SumUp — jamais exécutée'}
             </p>
-          )}
-        </div>
+          </section>
+        )}
+      </div>
 
-        {/* Tâches quotidiennes — checklist récurrente cochée à la main, pas un calcul automatique
-            (cf. discussion 2026-08-27) */}
-        <div className="flex h-full min-h-[300px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* À faire aujourd'hui */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+          <div className="mb-4 flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-sm">✅</span>
+            <h2 className="text-sm font-bold text-slate-900">À faire aujourd&apos;hui</h2>
+          </div>
+          {aFaireActifs.length === 0 ? (
+            <p className="rounded-xl bg-emerald-50 p-4 text-sm font-medium text-emerald-800">Rien en attente, tout est à jour 🎉</p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {aFaireActifs.map((t) => (
+                <li key={t.texte}>
+                  <Link
+                    href={t.href}
+                    className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
+                      t.urgent ? 'bg-red-50 text-red-800 hover:bg-red-100' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{t.icone}</span>
+                    <span className="text-lg font-bold">{t.n}</span>
+                    <span className="flex-1">{t.texte}</span>
+                    <span className="text-xs font-semibold opacity-60">Ouvrir →</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-slate-400">Activité récente</h3>
+          {derniersEvenements.length === 0 ? (
+            <EtatVide texte="Rien à signaler pour l'instant" />
+          ) : (
+            <ul className="flex flex-col gap-0.5">
+              {derniersEvenements.map((e) => (
+                <li key={e.id}>
+                  <Link href={e.href} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
+                    <span className="flex-1 truncate text-slate-600">{e.texte}</span>
+                    <span className="shrink-0 text-xs text-slate-400">{tempsRelatif(e.quand)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Tâches quotidiennes — checklist cochée à la main (cf. discussion 2026-08-27) */}
+        <div className="flex min-h-[300px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <TachesQuotidiennesCard tachesInitiales={tachesQuotidiennes} />
         </div>
-
-        {/* Activité récente — pour contrôler ce qui a été fait (cf. discussion 2026-08-27) */}
-        <div className="lg:col-span-3">
-          <Carte titre="Activité récente" icone="🕒" couleur="slate">
-            {derniersEvenements.length === 0 ? (
-              <EtatVide texte="Rien à signaler pour l'instant" />
-            ) : (
-              <ul className="flex flex-col gap-1">
-                {derniersEvenements.map((e) => (
-                  <li key={e.id}>
-                    <Link href={e.href} className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-slate-50">
-                      <span className="flex-1 truncate text-slate-700">{e.texte}</span>
-                      <span className="shrink-0 text-xs text-slate-400">{tempsRelatif(e.quand)}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Carte>
-        </div>
       </div>
+
+      {/* Pages à travailler (menu : badge « à travailler ») */}
+      {estAdmin && PAGES_A_TRAVAILLER.length > 0 && (
+        <section className="rounded-2xl border border-dashed border-amber-300 bg-amber-50/40 p-6">
+          <div className="mb-4 flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-sm">🛠️</span>
+            <h2 className="text-sm font-bold text-slate-900">Pages à travailler</h2>
+            <span className="text-xs text-slate-500">— les prochains chantiers du Hub</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {PAGES_A_TRAVAILLER.map((p) => (
+              <Link key={p.href} href={p.href} className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-amber-200 transition hover:ring-amber-400">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">
+                  {p.espaceIcone} {p.espace}
+                </p>
+                <p className="mt-1 text-sm font-bold text-slate-900">{p.label}</p>
+                {p.pourquoi && <p className="mt-1 text-xs text-slate-500">{p.pourquoi}</p>}
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

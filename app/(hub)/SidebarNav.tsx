@@ -4,24 +4,9 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 
-export interface LienNav {
-  href: string;
-  label: string;
-  icone: string;
-  /** Réservé à l'admin : caché aux autres rôles dans le menu. */
-  admin?: boolean;
-}
+import type { CategorieNav, CouleurNav, LienNav } from './menu';
 
-export type CouleurNav = 'indigo' | 'sky' | 'violet' | 'emerald' | 'amber' | 'pink';
-
-export interface CategorieNav {
-  /** Identifiant stable (règles de rôle), indépendant du titre affiché. */
-  id: string;
-  titre: string;
-  icone: string;
-  couleur: CouleurNav;
-  liens: LienNav[];
-}
+export type { CategorieNav, LienNav };
 
 // Chips translucides (fond couleur/15, texte couleur clair) : les teintes pastel utilisées sur
 // fond blanc (bg-indigo-100) deviennent illisibles sur la sidebar sombre — classes littérales pour
@@ -141,7 +126,17 @@ export function SidebarNav({ epingles, categories }: { epingles: LienNav[]; cate
                         actif ? 'bg-indigo-500/20 text-indigo-200' : 'text-slate-400 hover:bg-white/5 hover:text-white'
                       }`}
                     >
-                      {lien.label}
+                      <span className="flex items-center gap-2">
+                        <span className="flex-1">{lien.label}</span>
+                        {lien.aTravailler && (
+                          <span
+                            title="Page à travailler"
+                            className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300"
+                          >
+                            à travailler
+                          </span>
+                        )}
+                      </span>
                     </Link>
                   );
                 })}
