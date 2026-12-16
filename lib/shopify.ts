@@ -656,14 +656,17 @@ export async function ventesShopifyDepuis(depuisIso: string): Promise<{ shopify:
   return { shopify, tiktok };
 }
 
+export type JourSite = { ventes: number; commandes: number; pins: number; pinsPacks: number; crocs: number; fourrures: number };
+
 /** Ventes payées du site (hors commandes TikTok synchronisées) par jour à Paris (clé « AAAA-MM-JJ »)
- * depuis `depuisIso` — page Rentabilité (2026-12-16). Même filtre que ventesShopifyDepuis. */
-export async function ventesSiteParJour(depuisIso: string): Promise<Map<string, number>> {
+ * depuis `depuisIso`, avec les articles comptés comme dans TikTok — Analyse (pin's, packs avec le
+ * nombre de pin's lu dans le nom, clogs, fourrures) — page Rentabilité (2026-12-16). */
+export async function ventesSiteParJour(depuisIso: string): Promise<Map<string, JourSite>> {
   const token = await getToken();
-  const parJour = new Map<string, number>();
+  const parJour = new Map<string, JourSite>();
   const jourParis = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
   let url: string | null =
-    `${BASE_URL}/orders.json?status=any&financial_status=paid&created_at_min=${encodeURIComponent(depuisIso)}&fields=source_name,total_price,created_at&limit=250`;
+    `${BASE_URL}/orders.json?status=any&financial_status=paid&created_at_min=${encodeURIComponent(depuisIso)}&fields=source_name,total_price,created_at,line_items&limit=250`;
   while (url) {
     const res: Response = await shopifyRawFetch(url, token);
     if (!res.ok) throw new Error(`Shopify API ${res.status}: ${await res.text()}`);
@@ -671,7 +674,18 @@ export async function ventesSiteParJour(depuisIso: string): Promise<Map<string, 
     for (const o of data.orders ?? []) {
       if (o.source_name === 'tiktok') continue;
       const jour = jourParis.format(new Date(o.created_at));
-      parJour.set(jour, (parJour.get(jour) ?? 0) + (Number(o.total_price) || 0));
+      const j = parJour.get(jour) ?? { ventes: 0, commandes: 0, pins: 0, pinsPacks: 0, crocs: 0, fourrures: 0 };
+      j.ventes += Number(o.total_price) || 0;
+      j.commandes += 1;
+      for (const li of (o.line_items ?? []) as { title?: string; quantity?: number }[]) {
+        const titre = li.title ?? '';
+        const q = Number(li.quantity) || 0;
+        if (/^(crocs|clogs)/i.test(titre)) j.crocs += q;
+        else if (/^fourrure/i.test(titre)) j.fourrures += q;
+        else if (/\b(pack|lot|coffret)\b/i.test(titre)) j.pinsPacks += q * (Number(titre.match(/(\d+)\s*pin/i)?.[1]) || 10);
+        else j.pins += q;
+      }
+      parJour.set(jour, j);
     }
     const link = res.headers.get('link') ?? '';
     const next = link.match(/<([^>]+)>;\s*rel="next"/);
