@@ -37,36 +37,40 @@ type Ligne = {
  * Correctif du 2026-12-17 (« il n'y a jamais de pin's perso qui descend ») : la requête n'était pas
  * paginée et triait du plus ancien au plus récent, donc PostgREST (1000 lignes max) ne renvoyait
  * que les commandes de l'été, jamais les récentes. On ne lit plus que les 45 derniers jours, en
- * paginant, et on écarte les commandes annulées, livrées, ou déjà préparées par le local
- * (Commandes web « faite » : le pin's est parti avec le colis). */
+ * paginant, et on ne garde que les commandes encore à préparer : pas encore d'étiquette
+ * (a_creer / partielle), ou étiquette imprimée et commande « à faire » dans Commandes web. Une
+ * commande « expédiée » absente de Commandes web est partie par un autre circuit (vérifié le
+ * 2026-12-17 : ~100 photos de novembre déjà envoyées remontaient sinon). */
 const JOURS_FENETRE = 45;
 
 export async function chargerPinsPerso(): Promise<PinPerso[]> {
   const supabase = await creerClientSupabaseServeur();
   const depuis = new Date(Date.now() - JOURS_FENETRE * 24 * 3600 * 1000).toISOString();
   type LigneCache = { shopify_id: number; nom: string; client: string; cree_le: string; lignes: unknown; statut_expedition: string | null };
-  const [commandes, { data: impressions }, faites] = await Promise.all([
+  const [commandes, { data: impressions }, aFaire] = await Promise.all([
     paginerToutesLesLignes<LigneCache>((debut, fin) =>
       supabase
         .from('hub_commandes_shopify_cache')
         .select('shopify_id, nom, client, cree_le, lignes, statut_expedition')
         .gte('cree_le', depuis)
-        .not('statut_expedition', 'in', '(annulee,livree,archivee)')
+        .not('statut_expedition', 'in', '(annulee,livree,archivee,perdue)')
         .order('cree_le', { ascending: true })
         .range(debut, fin),
     ),
     supabase.from('pins_perso_impressions').select('image_url, imprime_le'),
     paginerToutesLesLignes<{ shopify_order_id: number }>((debut, fin) =>
-      supabase.from('commandes_web').select('shopify_order_id').eq('statut', 'faite').gte('created_at', depuis).range(debut, fin),
+      supabase.from('commandes_web').select('shopify_order_id').eq('statut', 'a_faire').range(debut, fin),
     ),
   ]);
-  const commandesFaites = new Set(faites.map((f) => Number(f.shopify_order_id)));
+  const commandesAFaire = new Set(aFaire.map((f) => Number(f.shopify_order_id)));
+  const estAPreparer = (c: { shopify_id: number; statut_expedition: string | null }) =>
+    c.statut_expedition === 'a_creer' || c.statut_expedition === 'partielle' || commandesAFaire.has(Number(c.shopify_id));
 
   const imprimes = new Map((impressions ?? []).map((i) => [i.image_url as string, i.imprime_le as string]));
   const resultat: PinPerso[] = [];
 
   for (const c of commandes) {
-    if (commandesFaites.has(Number(c.shopify_id))) continue;
+    if (!estAPreparer(c)) continue;
     for (const l of (c.lignes ?? []) as Ligne[]) {
       const props = l.proprietes ?? [];
       for (const p of props) {
