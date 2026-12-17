@@ -190,6 +190,14 @@ export function PanneauHistoriqueEtiquettes({ onFermer }: { onFermer: () => void
                 >
                   Ouvrir le PDF ({pdfFusionPages} étiquette{pdfFusionPages > 1 ? 's' : ''})
                 </a>
+                <a
+                  href={`/pins-perso?commandes=${encodeURIComponent([...new Set(selectionnees.map((e) => e.commandeNom))].join(','))}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-lg bg-pink-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-pink-700"
+                >
+                  Pin&apos;s perso
+                </a>
               </span>
             ) : (
               <button

@@ -21,6 +21,8 @@ export type PinPerso = {
   statutExpedition: string | null;
   autresProprietes: { nom: string; valeur: string }[];
   imprimeLe: string | null;
+  /** Commande encore à préparer (sinon : ancienne commande, affichée seulement pour réimprimer). */
+  aPreparer: boolean;
 };
 
 type Ligne = {
@@ -40,8 +42,9 @@ type Ligne = {
  * paginant, et on ne garde que les commandes encore à préparer : pas encore d'étiquette
  * (a_creer / partielle), ou étiquette imprimée et commande « à faire » dans Commandes web. Une
  * commande « expédiée » absente de Commandes web est partie par un autre circuit (vérifié le
- * 2026-12-17 : ~100 photos de novembre déjà envoyées remontaient sinon). */
-const JOURS_FENETRE = 45;
+ * 2026-12-17 : ~100 photos de novembre déjà envoyées remontaient sinon). Les autres commandes des
+ * 60 derniers jours sont renvoyées aussi (aPreparer: false) pour l'onglet « Réimprimer ». */
+const JOURS_FENETRE = 60;
 
 export async function chargerPinsPerso(): Promise<PinPerso[]> {
   const supabase = await creerClientSupabaseServeur();
@@ -53,7 +56,7 @@ export async function chargerPinsPerso(): Promise<PinPerso[]> {
         .from('hub_commandes_shopify_cache')
         .select('shopify_id, nom, client, cree_le, lignes, statut_expedition')
         .gte('cree_le', depuis)
-        .not('statut_expedition', 'in', '(annulee,livree,archivee,perdue)')
+        .neq('statut_expedition', 'annulee')
         .order('cree_le', { ascending: true })
         .range(debut, fin),
     ),
@@ -70,7 +73,7 @@ export async function chargerPinsPerso(): Promise<PinPerso[]> {
   const resultat: PinPerso[] = [];
 
   for (const c of commandes) {
-    if (!estAPreparer(c)) continue;
+    const aPreparer = !['livree', 'archivee', 'perdue'].includes(c.statut_expedition ?? '') && estAPreparer(c);
     for (const l of (c.lignes ?? []) as Ligne[]) {
       const props = l.proprietes ?? [];
       for (const p of props) {
@@ -89,6 +92,7 @@ export async function chargerPinsPerso(): Promise<PinPerso[]> {
           statutExpedition: c.statut_expedition,
           autresProprietes: props.filter((x) => x !== p && !REGEX_IMAGE.test(String(x.valeur ?? '').trim())),
           imprimeLe: imprimes.get(url) ?? null,
+          aPreparer,
         });
       }
     }

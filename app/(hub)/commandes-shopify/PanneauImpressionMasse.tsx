@@ -436,6 +436,12 @@ export function PanneauImpressionMasse({
   }, [etape]);
 
   const nbSucces = [...resultats.values()].filter((r) => r.statut === 'succes').length;
+  // Bouton « Pin's perso » à côté de « Ouvrir le PDF » (demande du 2026-12-17) : les commandes du
+  // lot qui ont une photo de pin's perso, ouvertes dans la page Pin's perso (tout coché).
+  const commandesAvecPinsPerso = lignes
+    .filter((l) => resultats.get(l.commande.id)?.statut === 'succes')
+    .filter((l) => l.commande.lignes.some((li) => (li.proprietes ?? []).some((p) => /^https?:\/\/\S+\.(png|jpe?g|webp|gif|heic)(\?\S*)?$/i.test(p.valeur.trim()))))
+    .map((l) => l.commande.nom);
   const nbEchecs = [...resultats.values()].filter((r) => r.statut === 'echec').length;
 
   return (
@@ -652,6 +658,16 @@ export function PanneauImpressionMasse({
                         >
                           Ouvrir le PDF ({pdfFusionPages} étiquette{pdfFusionPages > 1 ? 's' : ''})
                         </a>
+                        {commandesAvecPinsPerso.length > 0 && (
+                          <a
+                            href={`/pins-perso?commandes=${encodeURIComponent(commandesAvecPinsPerso.join(','))}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded-lg bg-pink-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-pink-700"
+                          >
+                            Pin&apos;s perso ({commandesAvecPinsPerso.length} commande{commandesAvecPinsPerso.length > 1 ? 's' : ''})
+                          </a>
+                        )}
                       </span>
                     ) : null)}
                 </div>
