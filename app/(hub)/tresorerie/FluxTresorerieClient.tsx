@@ -879,7 +879,7 @@ export function FluxTresorerieClient({
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Montant HT (€)</span>
+            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Montant TTC (€)</span>
             <input
               value={form.montant}
               onChange={(e) => setForm((f) => ({ ...f, montant: e.target.value }))}
@@ -967,7 +967,7 @@ export function FluxTresorerieClient({
             <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
               <th className="px-4 py-3">Libellé</th>
               <th className="px-4 py-3">Pop-up</th>
-              <th className="px-4 py-3">Montant HT</th>
+              <th className="px-4 py-3">Montant TTC</th>
               <th className="px-4 py-3">Type</th>
               <th className="px-4 py-3">Échéance</th>
               <th className="px-4 py-3">Note</th>
@@ -1073,7 +1073,7 @@ export function FluxTresorerieClient({
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Montant HT (€)</span>
+            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">Montant TTC (€)</span>
             <input
               value={formRecetteExceptionnelle.montant}
               onChange={(e) => setFormRecetteExceptionnelle((f) => ({ ...f, montant: e.target.value }))}
@@ -1153,7 +1153,7 @@ export function FluxTresorerieClient({
           <thead>
             <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
               <th className="px-4 py-3">Libellé</th>
-              <th className="px-4 py-3">Montant HT</th>
+              <th className="px-4 py-3">Montant TTC</th>
               <th className="px-4 py-3">Type</th>
               <th className="px-4 py-3">Échéance</th>
               <th className="px-4 py-3">Note</th>
@@ -1236,7 +1236,7 @@ export function FluxTresorerieClient({
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">CA/jour HT = 100% (€)</span>
+            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">CA/jour TTC = 100% (€)</span>
             <input
               value={formRecette.caJourHt}
               onChange={(e) => setFormRecette((f) => ({ ...f, caJourHt: e.target.value }))}
@@ -1258,7 +1258,7 @@ export function FluxTresorerieClient({
         </div>
 
         <p className="mb-3 text-[11px] text-slate-400">
-          Le CA/jour HT est la référence &quot;100% des ventes&quot; du pop-up. À la création, les {NOMBRE_MOIS_PREREMPLIS} prochains
+          Le CA/jour TTC est la référence &quot;100% des ventes&quot; du pop-up. À la création, les {NOMBRE_MOIS_PREREMPLIS} prochains
           mois sont pré-remplis à 100% (à baisser toi-même sur les mois où tu vises moins, ex. 80%, ou sur les mois avant
           l&apos;ouverture du pop-up en le mettant à 0%).
         </p>
@@ -1311,10 +1311,10 @@ export function FluxTresorerieClient({
               <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <p className="font-bold text-slate-900">{r.popUpNom}</p>
                 <p className="text-xs text-slate-400">
-                  100% = <span className="font-semibold text-slate-600">{formatMontant(r.caJourHt)}</span>/jour HT
+                  100% = <span className="font-semibold text-slate-600">{formatMontant(r.caJourHt)}</span>/jour TTC
                 </p>
                 <p className="text-xs text-slate-400">
-                  Charges variables : <span className="font-semibold text-slate-600">{r.tauxChargesVariables}%</span> du CA HT
+                  Charges variables : <span className="font-semibold text-slate-600">{r.tauxChargesVariables}%</span> du CA TTC
                 </p>
                 {dejaOuvert ? (
                   <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
@@ -1390,7 +1390,7 @@ export function FluxTresorerieClient({
                     ))}
                   </tr>
                   <tr className="border-b border-slate-50 text-slate-500">
-                    <td className="sticky left-0 bg-white px-4 py-2">CA/mois prévu HT</td>
+                    <td className="sticky left-0 bg-white px-4 py-2">CA/mois prévu TTC</td>
                     {r.mensualites.map((m) => (
                       <td key={m.id} className="whitespace-nowrap px-3 py-2 text-right">
                         {formatMontant(calculMensualite(r, m).caMoisPrevu)}
