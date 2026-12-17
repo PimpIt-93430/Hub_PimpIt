@@ -10,7 +10,7 @@ export default async function PinsPersoPage() {
     <div>
       <h1 className="mb-1 text-2xl font-bold text-slate-900">Pin&apos;s perso à imprimer</h1>
       <p className="mb-6 text-sm text-slate-400">
-        Photos envoyées par les clients pour leurs pin&apos;s personnalisés (commandes pas encore livrées). Clique « PDF à imprimer » :
+        Photos envoyées par les clients pour leurs pin&apos;s personnalisés (commandes des 45 derniers jours pas encore préparées au local). Clique « PDF à imprimer » :
         les photos du PDF passent automatiquement en « imprimé », le prochain PDF ne contiendra que les nouvelles.
       </p>
       <PinsPersoClient pins={pins} />
