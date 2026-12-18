@@ -1,7 +1,6 @@
 import Link from 'next/link';
 
-import { calculerBenefices } from '@/lib/benefice';
-import { dateDuJourFrance, debutJourFrance, debutMoisFrance } from '@/lib/dateFrance';
+import { debutJourFrance, debutMoisFrance } from '@/lib/dateFrance';
 import { ventesShopifyDepuis } from '@/lib/shopify';
 import { determinerRoleHub } from '@/lib/roles';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
@@ -76,7 +75,6 @@ export default async function DashboardPage() {
     { data: commandesFournisseurRecentes },
     { data: commandesPopUpRecentes },
     { data: syncSumUp },
-    beneficeJour,
     { count: nbCommandesWebAFaire },
     { count: nbColisNonScannes },
     { count: nbTikTokAExpedier },
@@ -123,8 +121,6 @@ export default async function DashboardPage() {
     estAdmin
       ? supabase.from('ventes_sumup_sync_etat').select('derniere_execution_le, ok, message, declenche_par').eq('id', true).maybeSingle()
       : requetePopUpVide,
-    // Gain net HT du jour, site et TikTok (lib/benefice.ts, page Bénéfice par jour) — admins seulement.
-    estAdmin ? calculerBenefices([dateDuJourFrance()]).then((r) => r.lignes[0].chiffres).catch(() => null) : Promise.resolve(null),
     // « À faire aujourd'hui » (refonte 2026-12-16) : mêmes règles que l'app (Stock > Local >
     // Commandes web) — à préparer, et colis La Poste pas scannés 6 jours après l'impression.
     supabase.from('commandes_web').select('id', { count: 'exact', head: true }).eq('statut', 'a_faire'),
@@ -180,8 +176,7 @@ export default async function DashboardPage() {
     (ventesSumup ?? []).filter((v) => v.statut === 'SUCCESSFUL').reduce((s, v) => s + v.montant, 0) +
     (ventesEspeces ?? []).filter((v) => v.statut === 'confirmee').reduce((s, v) => s + v.montant, 0) +
     ventesShopifyJour.shopify +
-    // TikTok : commandes TikTok importées (même chiffre que la carte TikTok Shop) quand on les a.
-    (beneficeJour ? beneficeJour.tkVentes : ventesShopifyJour.tiktok);
+    ventesShopifyJour.tiktok;
 
   const caMois =
     (ventesMoisSumup ?? []).filter((v) => v.statut === 'SUCCESSFUL').reduce((s, v) => s + v.montant, 0) +
@@ -229,7 +224,9 @@ export default async function DashboardPage() {
   ];
   const aFaireActifs = aFaire.filter((t) => t.n > 0);
   const aujourdhui = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' });
-  const ventesTikTokJour = beneficeJour ? beneficeJour.tkVentes : ventesShopifyJour.tiktok;
+  // TikTok = commandes TikTok copiées dans Shopify, comme avant (retour utilisateur du 2026-12-18 :
+  // le chiffre du calcul de rentabilité restait à 0 tant qu'on n'ouvrait pas la page Bénéfice).
+  const ventesTikTokJour = ventesShopifyJour.tiktok;
   const caPhysiqueJour = chiffresParPopUp.reduce((s, p) => s + p.sumup + p.appli, 0) + sumupHorsPopUp;
 
   return (
@@ -266,35 +263,14 @@ export default async function DashboardPage() {
             <h2 className="text-sm font-bold text-slate-900">En ligne aujourd&apos;hui</h2>
             <span className="ml-auto text-sm font-bold text-slate-900">{formatMontant(ventesShopifyJour.shopify + ventesTikTokJour)}</span>
           </div>
-          {estAdmin && (
-            <Link href="/rentabilite" className="mb-3 block rounded-xl bg-[#15141F] px-4 py-3 text-white transition hover:bg-black">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Gagné aujourd&apos;hui (HT)</p>
-              <p className={`text-2xl font-bold ${beneficeJour && beneficeJour.benefice < 0 ? 'text-red-300' : 'text-emerald-300'}`}>
-                {beneficeJour ? formatMontant(beneficeJour.benefice) : '—'}
-              </p>
-              <p className="text-[11px] text-slate-400">Site + TikTok, après produits, envois et pubs →</p>
-            </Link>
-          )}
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-xl bg-sky-50 px-3 py-2.5">
+            <div className="rounded-xl bg-sky-50 px-4 py-4">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Site Shopify</p>
-              <p className="text-lg font-bold text-sky-900">{formatMontant(ventesShopifyJour.shopify)}</p>
-              {beneficeJour && (
-                <p className="text-[11px] font-semibold text-sky-800">
-                  Gain HT{' '}
-                  <span className={beneficeJour.gainSite >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainSite)}</span>
-                </p>
-              )}
+              <p className="mt-1 text-2xl font-bold text-sky-900">{formatMontant(ventesShopifyJour.shopify)}</p>
             </div>
-            <div className="rounded-xl bg-pink-50 px-3 py-2.5">
+            <div className="rounded-xl bg-pink-50 px-4 py-4">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-pink-700">TikTok Shop</p>
-              <p className="text-lg font-bold text-pink-900">{formatMontant(ventesTikTokJour)}</p>
-              {beneficeJour && (
-                <p className="text-[11px] font-semibold text-pink-800">
-                  Gain HT{' '}
-                  <span className={beneficeJour.gainTikTok >= 0 ? 'text-emerald-700' : 'text-red-700'}>{formatMontant(beneficeJour.gainTikTok)}</span>
-                </p>
-              )}
+              <p className="mt-1 text-2xl font-bold text-pink-900">{formatMontant(ventesTikTokJour)}</p>
             </div>
           </div>
         </section>
