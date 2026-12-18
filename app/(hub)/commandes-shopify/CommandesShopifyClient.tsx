@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import ProprieteLigne from './ProprieteLigne';
 
@@ -291,7 +292,16 @@ export function CommandesShopifyClient({
 
   return (
     <div>
-      <h1 className="mb-1 text-2xl font-bold text-slate-900">Commandes Shopify</h1>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-slate-900">Commandes Shopify</h1>
+        {/* Retour utilisateur du 2026-12-18 : Pin's perso n'a plus sa tuile dans le menu, on y va d'ici. */}
+        <Link
+          href="/pins-perso"
+          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-sky-500 to-sky-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:from-sky-600 hover:to-sky-700"
+        >
+          🖨️ Voir les pin&apos;s perso
+        </Link>
+      </div>
       <p className="mb-6 text-sm text-slate-400">
         Les {commandesVisibles.length} commandes les plus récentes, en direct depuis Shopify. Ouvre une commande
         pas encore expédiée pour créer son étiquette (Sendcloud).

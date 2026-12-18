@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 
 import { determinerRoleHub } from '@/lib/roles';
 import { espacesVisibles, liensDe, type CouleurNav } from '../../menu';
@@ -72,6 +72,7 @@ export default async function EspacePage({ params }: { params: Promise<{ id: str
   const { role, profil } = await determinerRoleHub();
   const espace = espacesVisibles({ role, voirChiffresTousPopups: Boolean(profil?.voir_chiffres_tous_popups) }).find((e) => e.id === id);
   if (!espace) notFound();
+  if (espace.lienDirect) redirect(espace.lienDirect);
 
   const c = COULEURS[espace.couleur];
   const nbPages = liensDe(espace).length;

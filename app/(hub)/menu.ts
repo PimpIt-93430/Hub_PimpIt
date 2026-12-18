@@ -37,12 +37,34 @@ export interface EspaceNav {
   couleur: CouleurNav;
   /** Sous-titre de l'écran de la catégorie. */
   description: string;
+  /** Si présent, la ligne du menu ouvre directement cette page (pas d'écran de tuiles). */
+  lienDirect?: string;
   groupes: GroupeNav[];
 }
 
 export const ACCUEIL = { href: '/', label: 'Accueil', icone: '🏠' };
 
 export const ESPACES: EspaceNav[] = [
+  {
+    id: 'commandes',
+    titre: 'Commandes Shopify',
+    icone: '🛒',
+    couleur: 'sky',
+    description: 'Préparer, imprimer et expédier les commandes du site et de TikTok.',
+    // Retour utilisateur du 2026-12-18 : pas d'écran de tuiles, le menu ouvre directement les
+    // commandes (Pin's perso est un bouton sur cette page). Pin's perso reste listé ici pour la
+    // recherche du menu et pour que la ligne reste allumée sur cette page.
+    lienDirect: '/commandes-shopify',
+    groupes: [
+      {
+        titre: 'Expédition',
+        liens: [
+          { href: '/commandes-shopify', label: 'Commandes Shopify', icone: '🛒', description: 'Les commandes à préparer et les étiquettes.' },
+          { href: '/pins-perso', label: "Pin's perso à imprimer", icone: '🖨️', description: 'Les photos des pin’s personnalisés à imprimer.' },
+        ],
+      },
+    ],
+  },
   {
     id: 'organisation',
     titre: 'Organisation',
@@ -100,22 +122,6 @@ export const ESPACES: EspaceNav[] = [
           { href: '/tresorerie', label: 'Trésorerie', icone: '🏦', description: 'Les entrées et sorties prévues, mois par mois.' },
           { href: '/charges-recettes', label: 'Charges & recettes', icone: '⚖️', description: 'Les charges fixes et les recettes.' },
           { href: '/trou', label: 'Trou', icone: '🕳️', description: 'Le trou de trésorerie à combler.' },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'commandes',
-    titre: 'Commandes Shopify',
-    icone: '🛒',
-    couleur: 'sky',
-    description: 'Préparer, imprimer et expédier les commandes du site et de TikTok.',
-    groupes: [
-      {
-        titre: 'Expédition',
-        liens: [
-          { href: '/commandes-shopify', label: 'Commandes Shopify', icone: '🛒', description: 'Les commandes à préparer et les étiquettes.' },
-          { href: '/pins-perso', label: "Pin's perso à imprimer", icone: '🖨️', description: 'Les photos des pin’s personnalisés à imprimer.' },
         ],
       },
     ],
@@ -241,7 +247,7 @@ export const ESPACES: EspaceNav[] = [
 ];
 
 export function lienEspace(e: EspaceNav): string {
-  return `/espace/${e.id}`;
+  return e.lienDirect ?? `/espace/${e.id}`;
 }
 
 export function liensDe(e: EspaceNav): LienNav[] {
