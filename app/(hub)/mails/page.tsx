@@ -1,6 +1,9 @@
 import { fournisseur, mailsActifs, MODELES, plafondJour, preparerMail } from '@/lib/mails';
 import { exigerAdmin } from '@/lib/roles';
+import { brevoConfigure } from '@/lib/brevo';
 import { creerClientSupabaseServeur } from '@/lib/supabase/server';
+
+import { ImportBrevo } from './ImportBrevo';
 import { MailsClient } from './MailsClient';
 
 /** Mails — remplace Brevo (2026-12-11). Inscrits du pop-up, file d'envoi, aperçu des modèles.
@@ -9,7 +12,7 @@ export default async function MailsPage() {
   await exigerAdmin();
   const supabase = await creerClientSupabaseServeur();
   const compte = (q: PromiseLike<{ count: number | null }>) => q.then((r) => r.count ?? 0);
-  const [inscrits, desinscrits, planifies, simules, envoyes, erreurs, derniers, file] = await Promise.all([
+  const [inscrits, desinscrits, planifies, simules, envoyes, erreurs, derniers, file, importes] = await Promise.all([
     compte(supabase.from('mail_abonnes').select('id', { count: 'exact', head: true }).is('desinscrit_le', null)),
     compte(supabase.from('mail_abonnes').select('id', { count: 'exact', head: true }).not('desinscrit_le', 'is', null)),
     compte(supabase.from('mail_envois').select('id', { count: 'exact', head: true }).eq('statut', 'planifie')),
@@ -28,6 +31,7 @@ export default async function MailsPage() {
       .order('cree_le', { ascending: false })
       .limit(50)
       .then((r) => r.data ?? []),
+    compte(supabase.from('mail_abonnes').select('id', { count: 'exact', head: true }).eq('source', 'brevo')),
   ]);
 
   // Aperçus avec un faux destinataire : on voit exactement ce que recevra un inscrit.
@@ -42,6 +46,7 @@ export default async function MailsPage() {
       <p className="mb-6 text-sm text-slate-400">
         Remplace Brevo : inscriptions depuis le pop-up du site, mail de bienvenue et relances automatiques.
       </p>
+      <ImportBrevo configure={brevoConfigure()} dejaImportes={importes} />
       <MailsClient
         reglages={{
           actifs: mailsActifs(),
