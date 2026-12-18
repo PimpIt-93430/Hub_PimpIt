@@ -218,7 +218,11 @@ export async function envoyerMail(m: MailPret): Promise<{ fournisseur: string; i
  *   « panier abandonné » si la personne a commandé depuis son panier (hub_commandes_shopify_cache).
  * - Une campagne annulée annule ses mails pas encore partis.
  * `supabase` doit pouvoir lire les tables mail_* (session admin, ou robot pour la tâche planifiée). */
-export async function traiterFile(supabase: SupabaseClient, limiteLot = Math.max(1, Number(process.env.MAILS_LOT) || 200)) {
+export async function traiterFile(
+  supabase: SupabaseClient,
+  limiteLot = Math.max(1, Number(process.env.MAILS_LOT) || 200),
+  seulement?: { email: string; modele: string },
+) {
   const fin = Date.now() + 240_000;
   const debutJour = new Date();
   debutJour.setUTCHours(0, 0, 0, 0);
@@ -231,10 +235,13 @@ export async function traiterFile(supabase: SupabaseClient, limiteLot = Math.max
   const bilan = { envoyes: 0, simules: 0, annules: 0, erreurs: 0, plafondAtteint: reste === 0 };
   if (!reste) return bilan;
 
-  const { data: aFaire, error } = await supabase
+  let requete = supabase
     .from('mail_envois')
     .select('id, email, modele, campagne, donnees, abonne_id, mail_abonnes(prenom, jeton, desinscrit_le, rebond_le, cree_le)')
-    .eq('statut', 'planifie')
+    .eq('statut', 'planifie');
+  // Envoi immédiat d'un seul mail (bienvenue juste après l'inscription au pop-up).
+  if (seulement) requete = requete.eq('email', seulement.email).eq('modele', seulement.modele);
+  const { data: aFaire, error } = await requete
     .lte('planifie_pour', new Date().toISOString())
     .order('planifie_pour')
     .limit(Math.min(reste, limiteLot));

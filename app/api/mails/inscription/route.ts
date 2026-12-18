@@ -1,6 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { traiterFile } from '@/lib/mails';
+import { enTantQueRobot } from '@/lib/supabase/robot';
+import { creerClientSupabaseServeur } from '@/lib/supabase/server';
+
+async function envoyerBienvenueMaintenant(email: string) {
+  await enTantQueRobot(async () => traiterFile(await creerClientSupabaseServeur(), 1, { email, modele: 'bienvenue' }));
+}
+
 /** Inscription aux mails depuis le pop-up du site (2026-12-11, remplace Brevo). Public : n'appelle
  * que la fonction SQL mail_inscrire (migration 0153), qui valide l'adresse, limite par IP et met en
  * file le mail de bienvenue + les relances. Aucun mail ne part tant que MAILS_ACTIFS n'est pas activé. */
@@ -51,5 +59,9 @@ export async function POST(req: NextRequest) {
   });
   if (error) return NextResponse.json({ ok: false, erreur: 'Erreur, réessaie plus tard' }, { status: 500, headers: h });
   if (!data) return NextResponse.json({ ok: false, erreur: 'Adresse invalide' }, { status: 400, headers: h });
+  // Le mail de bienvenue (code -10 %) part tout de suite, sans attendre la tâche des 15 min. Lancé
+  // en arrière-plan : la personne a sa réponse sans attendre l'envoi. En cas d'échec, la tâche
+  // planifiée le rattrapera.
+  envoyerBienvenueMaintenant(email.toLowerCase()).catch(() => {});
   return NextResponse.json({ ok: true }, { headers: h });
 }
