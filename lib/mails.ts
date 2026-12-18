@@ -2,6 +2,8 @@ import { createHash, createHmac } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { remplir, texteDe, type ArticleMail } from './mails-rendu';
+
 /** Mails maison — remplace Brevo (2026-12-11 ; migrations 0152-0153).
  *
  * Interrupteurs (variables Railway) :
@@ -16,7 +18,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  */
 
 const HUB = process.env.HUB_URL_PUBLIQUE ?? 'https://pimp-it-hub-production.up.railway.app';
-const BOUTIQUE = 'https://pimpitstore.com';
+const BOUTIQUE = 'https://pimp-it.store';
 
 export const mailsActifs = () => process.env.MAILS_ACTIFS === 'true';
 export const fournisseur = () => (process.env.MAILS_FOURNISSEUR === 'resend' ? 'resend' : 'ses');
@@ -35,7 +37,7 @@ function gabarit(titre: string, corps: string, ctx: Contexte) {
 <tr><td style="background:#111;padding:20px;text-align:center"><a href="${BOUTIQUE}" style="color:#fff;font-size:22px;font-weight:bold;text-decoration:none;letter-spacing:1px">PIMP-IT</a></td></tr>
 <tr><td style="padding:28px 24px"><h1 style="margin:0 0 16px;font-size:22px">${titre}</h1>${corps}</td></tr>
 <tr><td style="padding:16px 24px;font-size:11px;color:#888;text-align:center;border-top:1px solid #eee">
-Tu reçois ce mail car tu t'es inscrit(e) sur pimpitstore.com.<br>
+Tu reçois ce mail car tu t'es inscrit(e) sur pimp-it.store.<br>
 <a href="${ctx.lienDesinscription}" style="color:#888">Se désinscrire</a></td></tr>
 </table></td></tr></table></body></html>`;
 }
@@ -95,11 +97,29 @@ export const lienDesinscription = (jeton: string) => `${HUB}/desinscription?jeto
 /** Adresse de l'en-tête List-Unsubscribe (POST en un clic, cf. app/api/mails/desinscription). */
 const lienUnClic = (jeton: string) => `${HUB}/api/mails/desinscription?jeton=${jeton}`;
 
-export function preparerMail(modele: string, a: string, prenom: string | null, jeton: string): MailPret {
+export type DefModele = { sujet: string; html: string };
+export type DonneesEnvoi = { panier_url?: string; articles?: ArticleMail[]; depuis?: string } | null;
+
+/** Prépare un mail. `def` = modèle enregistré dans le Hub (mail_modeles, ou campagne) ; sans lui
+ * (ou s'il est vide), on prend le modèle écrit dans le code (MODELES). */
+export function preparerMail(
+  modele: string,
+  a: string,
+  prenom: string | null,
+  jeton: string,
+  opts: { def?: DefModele | null; donnees?: DonneesEnvoi } = {},
+): MailPret {
+  const lien = lienDesinscription(jeton);
+  const code = process.env.MAILS_CODE_BIENVENUE || null;
+  if (opts.def?.html) {
+    const v = { prenom: prenom ?? '', desinscription: lien, code: code ?? '', panier_url: opts.donnees?.panier_url ?? BOUTIQUE, boutique: BOUTIQUE };
+    const html = remplir(opts.def.html, v, opts.donnees?.articles ?? []);
+    const sujet = remplir(opts.def.sujet, v, [], false).replace(/\s+/g, ' ').trim();
+    return { a, sujet, html, texte: texteDe(html), lienDesinscription: lien, lienUnClic: lienUnClic(jeton) };
+  }
   const m = MODELES[modele];
   if (!m) throw new Error(`Modèle de mail inconnu : ${modele}`);
-  const lien = lienDesinscription(jeton);
-  const r = m.fabriquer({ prenom, lienDesinscription: lien, code: process.env.MAILS_CODE_BIENVENUE || null });
+  const r = m.fabriquer({ prenom, lienDesinscription: lien, code });
   return { a, ...r, lienDesinscription: lien, lienUnClic: lienUnClic(jeton) };
 }
 
@@ -191,11 +211,15 @@ export async function envoyerMail(m: MailPret): Promise<{ fournisseur: string; i
 
 /* ----------------------------------------------------------------- la file */
 
-/** Traite les mails dont l'heure est venue, dans la limite du plafond du jour (montée en charge).
- * Une relance est annulée si l'inscrit a commandé sur Shopify depuis son inscription
- * (hub_commandes_shopify_cache) ou s'est désinscrit. `supabase` doit pouvoir lire les tables mail_*
- * (session admin, ou clé service pour la tâche planifiée). */
-export async function traiterFile(supabase: SupabaseClient, limiteLot = 50) {
+/** Traite les mails dont l'heure est venue, dans la limite du plafond du jour (montée en charge)
+ * et d'un lot par passage (MAILS_LOT, défaut 200 ; budget de 4 min).
+ * - Un mail dont le modèle est éteint dans le Hub (mail_modeles.actif = false) est annulé.
+ * - Une relance de bienvenue est annulée si l'inscrit a commandé depuis son inscription ; un mail
+ *   « panier abandonné » si la personne a commandé depuis son panier (hub_commandes_shopify_cache).
+ * - Une campagne annulée annule ses mails pas encore partis.
+ * `supabase` doit pouvoir lire les tables mail_* (session admin, ou robot pour la tâche planifiée). */
+export async function traiterFile(supabase: SupabaseClient, limiteLot = Math.max(1, Number(process.env.MAILS_LOT) || 200)) {
+  const fin = Date.now() + 240_000;
   const debutJour = new Date();
   debutJour.setUTCHours(0, 0, 0, 0);
   const { count: dejaAujourdhui } = await supabase
@@ -209,37 +233,72 @@ export async function traiterFile(supabase: SupabaseClient, limiteLot = 50) {
 
   const { data: aFaire, error } = await supabase
     .from('mail_envois')
-    .select('id, email, modele, abonne_id, mail_abonnes(prenom, jeton, desinscrit_le, rebond_le, cree_le)')
+    .select('id, email, modele, campagne, donnees, abonne_id, mail_abonnes(prenom, jeton, desinscrit_le, rebond_le, cree_le)')
     .eq('statut', 'planifie')
     .lte('planifie_pour', new Date().toISOString())
     .order('planifie_pour')
     .limit(Math.min(reste, limiteLot));
   if (error) throw new Error(error.message);
+  if (!aFaire?.length) return bilan;
 
-  for (const e of aFaire ?? []) {
+  const { data: modeles } = await supabase.from('mail_modeles').select('cle, sujet, html, actif');
+  const parCle = new Map((modeles ?? []).map((m) => [m.cle as string, m as { sujet: string; html: string; actif: boolean }]));
+  const idsCampagnes = [...new Set(aFaire.map((e) => e.campagne).filter(Boolean) as string[])];
+  const { data: campagnes } = idsCampagnes.length
+    ? await supabase.from('mail_campagnes').select('id, sujet, html, statut').in('id', idsCampagnes)
+    : { data: [] };
+  const parCampagne = new Map((campagnes ?? []).map((c) => [c.id as string, c as { sujet: string; html: string; statut: string }]));
+
+  const aCommandeDepuis = async (email: string, depuis: string) => {
+    const { count } = await supabase
+      .from('hub_commandes_shopify_cache')
+      .select('shopify_id', { count: 'exact', head: true })
+      .ilike('email', email)
+      .gte('cree_le', depuis);
+    return !!count;
+  };
+
+  for (const e of aFaire) {
+    if (Date.now() > fin) break;
     const ab = (Array.isArray(e.mail_abonnes) ? e.mail_abonnes[0] : e.mail_abonnes) as
       | { prenom: string | null; jeton: string; desinscrit_le: string | null; rebond_le: string | null; cree_le: string }
       | null;
     const maj = (champs: Record<string, unknown>) => supabase.from('mail_envois').update(champs).eq('id', e.id).select('id');
-    if (!ab || ab.desinscrit_le || ab.rebond_le) {
-      await maj({ statut: 'annule', erreur: 'désinscrit ou adresse invalide' });
+    const annuler = async (raison: string) => {
+      await maj({ statut: 'annule', erreur: raison });
       bilan.annules++;
+    };
+    if (!ab || ab.desinscrit_le || ab.rebond_le) {
+      await annuler('désinscrit ou adresse invalide');
       continue;
     }
-    if (e.modele.startsWith('relance')) {
-      const { count } = await supabase
-        .from('hub_commandes_shopify_cache')
-        .select('shopify_id', { count: 'exact', head: true })
-        .ilike('email', e.email)
-        .gte('cree_le', ab.cree_le);
-      if (count) {
-        await maj({ statut: 'annule', erreur: 'a commandé depuis son inscription' });
-        bilan.annules++;
+    const donnees = (e.donnees ?? null) as DonneesEnvoi;
+    let def: DefModele | null = null;
+    if (e.campagne) {
+      const c = parCampagne.get(e.campagne);
+      if (!c || c.statut === 'annulee') {
+        await annuler('campagne annulée');
         continue;
       }
+      def = c;
+    } else {
+      const m = parCle.get(e.modele);
+      if (m && !m.actif) {
+        await annuler('modèle éteint dans le Hub');
+        continue;
+      }
+      def = m ?? null;
+    }
+    if (e.modele.startsWith('relance') && (await aCommandeDepuis(e.email, ab.cree_le))) {
+      await annuler('a commandé depuis son inscription');
+      continue;
+    }
+    if (e.modele.startsWith('panier') && donnees?.depuis && (await aCommandeDepuis(e.email, donnees.depuis))) {
+      await annuler('a commandé depuis son panier');
+      continue;
     }
     try {
-      const mail = preparerMail(e.modele, e.email, ab.prenom, ab.jeton);
+      const mail = preparerMail(e.modele, e.email, ab.prenom, ab.jeton, { def, donnees });
       const r = await envoyerMail(mail);
       await maj({
         statut: r.simule ? 'simule' : 'envoye',

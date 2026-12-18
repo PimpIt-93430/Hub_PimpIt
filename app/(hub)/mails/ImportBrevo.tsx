@@ -3,15 +3,30 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { importerBrevoAction } from './actions';
+import { copierModelesBrevoAction, importerBrevoAction } from './actions';
 
 /** Bouton « Importer depuis Brevo » (2026-12-18) : copie les contacts Brevo dans le Hub par
  * paquets de 1 000, sans envoyer aucun mail. Peut être relancé : il met les contacts à jour. */
-export function ImportBrevo({ configure, dejaImportes }: { configure: boolean; dejaImportes: number }) {
+export function ImportBrevo({ configure, dejaImportes, modelesCopies }: { configure: boolean; dejaImportes: number; modelesCopies: number }) {
   const router = useRouter();
   const [etat, setEtat] = useState<{ fait: number; total: number; autorises: number; bloques: number } | null>(null);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
+  const [copie, setCopie] = useState<string | null>(null);
+
+  const copier = async () => {
+    setEnCours(true);
+    setErreur(null);
+    try {
+      const b = await copierModelesBrevoAction();
+      setCopie(`✅ ${b.modeles} mails et ${b.campagnes} campagnes copiés${b.dejaLa ? ` (${b.dejaLa} déjà là)` : ''}`);
+      router.refresh();
+    } catch (e) {
+      setErreur(e instanceof Error ? e.message : String(e));
+    } finally {
+      setEnCours(false);
+    }
+  };
 
   const lancer = async () => {
     setEnCours(true);
@@ -48,14 +63,24 @@ export function ImportBrevo({ configure, dejaImportes }: { configure: boolean; d
               : 'Ajoute BREVO_API_KEY sur Railway pour reprendre les contacts.'}
           </p>
         </div>
+        <div className="flex gap-2">
+        <button
+          disabled={!configure || enCours}
+          onClick={copier}
+          className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          {modelesCopies ? 'Mails Brevo copiés ✓' : 'Copier les mails Brevo'}
+        </button>
         <button
           disabled={!configure || enCours}
           onClick={lancer}
           className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-700 disabled:opacity-50"
         >
-          {enCours ? 'Import en cours…' : dejaImportes ? 'Mettre à jour depuis Brevo' : 'Importer depuis Brevo'}
+          {enCours ? 'En cours…' : dejaImportes ? 'Mettre à jour les contacts' : 'Importer les contacts'}
         </button>
+        </div>
       </div>
+      {copie && <p className="mt-2 text-xs text-slate-600">{copie}</p>}
       {etat && (
         <p className="mt-2 text-xs text-slate-600">
           {etat.fait.toLocaleString('fr-FR')} / {etat.total.toLocaleString('fr-FR')} contacts lus · {etat.autorises.toLocaleString('fr-FR')} autorisés ·{' '}

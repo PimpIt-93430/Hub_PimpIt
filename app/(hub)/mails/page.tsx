@@ -34,19 +34,28 @@ export default async function MailsPage() {
     compte(supabase.from('mail_abonnes').select('id', { count: 'exact', head: true }).eq('source', 'brevo')),
   ]);
 
-  // Aperçus avec un faux destinataire : on voit exactement ce que recevra un inscrit.
-  const apercus = Object.entries(MODELES).map(([cle, m]) => {
-    const mail = preparerMail(cle, 'exemple@exemple.fr', 'Léa', '00000000-0000-0000-0000-000000000000');
-    return { cle, libelle: m.libelle, quand: m.quand, sujet: mail.sujet, html: mail.html };
-  });
+  // Aperçus avec un faux destinataire : on voit exactement ce que recevra un inscrit. Les modèles
+  // copiés de Brevo (mail_modeles) remplacent ceux du code ; seuls les mails allumés sont montrés.
+  const { data: enBase } = await supabase.from('mail_modeles').select('cle, libelle, quand, sujet, html, actif').order('cle');
+  const parCle = new Map((enBase ?? []).map((m) => [m.cle, m]));
+  const cles = [...new Set([...(enBase ?? []).map((m) => m.cle), ...Object.keys(MODELES)])];
+  const exemple = {
+    panier_url: 'https://pimp-it.store/cart',
+    articles: [{ nom: "Pin's pour Clogs - Exemple", prix: '2,00', image: 'https://cdn.shopify.com/s/files/1/0575/8284/6117/files/Dollars_Verts_Money.png', url: 'https://pimp-it.store' }],
+  };
+  const apercus = cles
+    .filter((cle) => parCle.get(cle)?.actif ?? true)
+    .flatMap((cle) => {
+      const b = parCle.get(cle);
+      const code = MODELES[cle];
+      if (!b?.html && !code) return [];
+      const mail = preparerMail(cle, 'exemple@exemple.fr', 'Léa', '00000000-0000-0000-0000-000000000000', { def: b?.html ? b : null, donnees: exemple });
+      return [{ cle, libelle: b?.libelle ?? code.libelle, quand: b?.quand ?? code.quand, sujet: mail.sujet, html: mail.html }];
+    });
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-slate-900">Mails</h1>
-      <p className="mb-6 text-sm text-slate-400">
-        Remplace Brevo : inscriptions depuis le pop-up du site, mail de bienvenue et relances automatiques.
-      </p>
-      <ImportBrevo configure={brevoConfigure()} dejaImportes={importes} />
+      <ImportBrevo configure={brevoConfigure()} dejaImportes={importes} modelesCopies={(enBase ?? []).length} />
       <MailsClient
         reglages={{
           actifs: mailsActifs(),

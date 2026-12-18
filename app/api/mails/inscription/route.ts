@@ -5,16 +5,19 @@ import { NextResponse, type NextRequest } from 'next/server';
  * que la fonction SQL mail_inscrire (migration 0153), qui valide l'adresse, limite par IP et met en
  * file le mail de bienvenue + les relances. Aucun mail ne part tant que MAILS_ACTIFS n'est pas activé. */
 
+// Domaine principal de la boutique : pimp-it.store (vérifié le 2026-12-18), myshopify : pimpmycrocs.
 const ORIGINES = [
+  'https://pimp-it.store',
+  'https://www.pimp-it.store',
+  'https://pimpmycrocs.myshopify.com',
   'https://pimpitstore.com',
   'https://www.pimpitstore.com',
-  'https://pimpitstore.myshopify.com',
 ];
 
 function cors(req: NextRequest) {
   const o = req.headers.get('origin') ?? '';
   return {
-    'access-control-allow-origin': ORIGINES.includes(o) || /^https:\/\/[a-z0-9-]+\.pimpitstore\.com$/.test(o) ? o : ORIGINES[0],
+    'access-control-allow-origin': ORIGINES.includes(o) || /^https:\/\/[a-z0-9-]+\.(pimp-it\.store|pimpitstore\.com)$/.test(o) ? o : ORIGINES[0],
     'access-control-allow-methods': 'POST, OPTIONS',
     'access-control-allow-headers': 'content-type',
     vary: 'origin',
