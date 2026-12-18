@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { DeconnexionBouton } from '@/components/DeconnexionBouton';
 import { determinerRoleHub } from '@/lib/roles';
 import { definirApercuProfil } from './profil/actions';
-import { ACCUEIL, CATEGORIES, COMMANDES_SHOPIFY, type CategorieNav } from './menu';
+import { espacesVisibles } from './menu';
 import { SidebarNav } from './SidebarNav';
 
 /** Le Hub s'ouvre à trois rôles — cf. discussion 2026-08-29 : l'admin (accès complet), "local"
@@ -19,31 +19,10 @@ export default async function HubLayout({ children }: { children: React.ReactNod
   const { role, profil, enApercu } = await determinerRoleHub();
   if (role === 'inconnu') redirect('/local');
 
-  const estAdmin = role === 'admin';
-  const estComptable = role === 'comptable';
-  const estChiffres = role === 'chiffres';
-  const seulementPlanning = (cats: CategorieNav[]) =>
-    cats.map((c) => ({ ...c, liens: c.liens.filter((l) => l.href === '/planning') })).filter((c) => c.liens.length);
-  // Droit "voir les chiffres de tous les pop-ups" (migration 0128) : Finance réduit à Ventes.
-  const financeVentes = CATEGORIES.filter((c) => c.id === 'finance').map((c) => ({
-    ...c,
-    liens: c.liens.filter((l) => l.href === '/ventes'),
-  }));
-  const sansLiensAdmin = (cats: CategorieNav[]) =>
-    cats.map((c) => ({ ...c, liens: c.liens.filter((l) => !l.admin) })).filter((c) => c.liens.length);
-  const categories = estAdmin
-    ? CATEGORIES
-    : estComptable
-      ? seulementPlanning(CATEGORIES)
-      : estChiffres
-        ? financeVentes
-        : [
-            ...sansLiensAdmin(CATEGORIES.filter((c) => c.id !== 'finance')),
-            ...(profil?.voir_chiffres_tous_popups ? financeVentes : []),
-          ];
-  // Pas de "Tableau de bord" ni "Commandes Shopify" pour un comptable (ni pour le rôle 'chiffres') :
-  // le middleware le renverrait de toute façon ailleurs, autant ne pas afficher des liens morts.
-  const epingles = estComptable || estChiffres ? [] : [ACCUEIL, COMMANDES_SHOPIFY];
+  // Ce que chaque rôle voit : cf. espacesVisibles (menu.ts). Pas d'Accueil pour un comptable ni pour
+  // le rôle 'chiffres' : le middleware les renverrait de toute façon ailleurs.
+  const espaces = espacesVisibles({ role, voirChiffresTousPopups: Boolean(profil?.voir_chiffres_tous_popups) });
+  const accueil = role !== 'comptable' && role !== 'chiffres';
 
   const nomAffiche = profil?.nom_complet ?? profil?.email ?? '';
   const initiale = (profil?.nom_complet || profil?.email || '?').slice(0, 1).toUpperCase();
@@ -73,7 +52,7 @@ export default async function HubLayout({ children }: { children: React.ReactNod
             <p className="text-base font-bold leading-tight text-white">Pimp It Hub</p>
           </div>
 
-          <SidebarNav epingles={epingles} categories={categories} />
+          <SidebarNav accueil={accueil} espaces={espaces} />
 
           <div className="mt-2 border-t border-white/10 pt-2">
             <Link

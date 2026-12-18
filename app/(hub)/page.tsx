@@ -234,11 +234,11 @@ export default async function DashboardPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* En-tête « Ma journée » (refonte 2026-12-16) */}
+      {/* En-tête de l'Accueil (« Ma journée » renommé Accueil le 2026-12-18) */}
       <div>
         <p className="text-sm font-medium capitalize text-slate-400">{aujourdhui}</p>
         <h1 className="mt-0.5 text-3xl font-bold tracking-tight text-slate-900">
-          {profil?.nom_complet ? `Bonjour ${profil.nom_complet.split(' ')[0]}` : 'Ma journée'}
+          {profil?.nom_complet ? `Bonjour ${profil.nom_complet.split(' ')[0]}` : 'Accueil'}
         </h1>
       </div>
 
