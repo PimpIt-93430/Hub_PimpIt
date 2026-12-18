@@ -12,6 +12,7 @@ import type { CommandeShopify, StatutExpeditionCommande } from '@/lib/shopify';
 import { enregistrerReglesLivraison, rafraichirSuivisLivraison, verifierCommandesEnSuspens } from './actions';
 import { chargerExpediteur, type Expediteur, POIDS_PAR_DEFAUT_KG, prixInconnu, resoudreExpedition, type ResultatRoutage } from './expedition-commun';
 import type { PreparationCommandeWeb } from './actions-commandes-web';
+import { chargerHistoriqueCommandes } from './actions-historique';
 import { PanneauCodesTransporteurs } from './PanneauCodesTransporteurs';
 import { PanneauExpedition } from './PanneauExpedition';
 import { PanneauExpeditionLaPoste } from './PanneauExpeditionLaPoste';
@@ -124,6 +125,7 @@ export function CommandesShopifyClient({
   classificationInitiale,
   reglesInitiales,
   preparationsInitiales,
+  limiteHistoriqueIso,
 }: {
   commandesInitiales: CommandeShopify[];
   expeditionsInitiales: [number, ExpeditionSendcloud][];
@@ -141,10 +143,34 @@ export function CommandesShopifyClient({
   reglesInitiales: RegleLivraison[];
   /** Préparation dans l'appli Pimp It (Stock > Local > Commandes web) : qui a fait la commande. */
   preparationsInitiales: [number, PreparationCommandeWeb][];
+  /** Commandes déjà traitées plus anciennes que cette date : chargées après l'ouverture (2026-12-18). */
+  limiteHistoriqueIso: string;
 }) {
-  const poidsConnus = useMemo(() => new Map(poidsInitiaux), [poidsInitiaux]);
   const preparations = useMemo(() => new Map(preparationsInitiales), [preparationsInitiales]);
-  const classification = useMemo(() => new Map(classificationInitiale), [classificationInitiale]);
+  // Chargement en deux temps (2026-12-18) : à l'ouverture, les commandes à traiter et les 14
+  // derniers jours ; l'historique (6 mois) arrive juste après, en arrière-plan.
+  const [commandes, setCommandes] = useState<CommandeShopify[]>(commandesInitiales);
+  const [poidsConnus, setPoidsConnus] = useState(() => new Map(poidsInitiaux));
+  const [classification, setClassification] = useState(() => new Map(classificationInitiale));
+  const [historiqueCharge, setHistoriqueCharge] = useState(false);
+  useEffect(() => {
+    let annule = false;
+    chargerHistoriqueCommandes(limiteHistoriqueIso)
+      .then((h) => {
+        if (annule) return;
+        const dejaLa = new Set(commandesInitiales.map((c) => c.id));
+        setCommandes([...commandesInitiales, ...h.commandes.filter((c) => !dejaLa.has(c.id))]);
+        setPoidsConnus((m) => new Map([...h.poids, ...m]));
+        setClassification((m) => new Map([...h.classification, ...m]));
+        setHistoriqueCharge(true);
+      })
+      .catch(() => {
+        if (!annule) setHistoriqueCharge(true);
+      });
+    return () => {
+      annule = true;
+    };
+  }, [commandesInitiales, limiteHistoriqueIso]);
   const [recherche, setRecherche] = useState('');
   // Cf. retour utilisateur du 2026-09-05 : "je veux que ca arrive que sur les commandes pas encore
   // créé mais que je puisse ensuite avoir une barre qui recherche dans toutes les commandes" —
@@ -206,8 +232,8 @@ export function CommandesShopifyClient({
   }, [commandesInitiales]);
 
   const commandesVisibles = useMemo(
-    () => commandesInitiales.filter((cmd) => !idsEnSuspens.has(cmd.id)),
-    [commandesInitiales, idsEnSuspens],
+    () => commandes.filter((cmd) => !idsEnSuspens.has(cmd.id)),
+    [commandes, idsEnSuspens],
   );
 
   /** Statut affiché en tenant compte du suivi Sendcloud (cf. discussion 2026-08-29) — Shopify ne
@@ -340,7 +366,7 @@ export function CommandesShopifyClient({
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <input
-          placeholder="Rechercher sur 6 mois (commande, client, email)…"
+          placeholder={historiqueCharge ? 'Rechercher sur 6 mois (commande, client, email)…' : 'Rechercher (historique en cours de chargement…)'}
           value={recherche}
           onChange={(e) => setRecherche(e.target.value)}
           className="w-full max-w-xs rounded-full border border-slate-200 bg-white px-4 py-2 text-sm shadow-sm focus:border-indigo-300 focus:outline-none"

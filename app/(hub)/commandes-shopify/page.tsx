@@ -1,5 +1,5 @@
 import { calculerClassificationCommandes } from '@/lib/classification-produits';
-import { commandesShopifyEnCache } from '@/lib/commandes-shopify-cache';
+import { commandesShopifyEnCache, limiteHistorique } from '@/lib/commandes-shopify-cache';
 import { chargerExpeditionsSendcloud } from '@/lib/expeditions-sendcloud';
 import { calculerPoidsCommandes } from '@/lib/poids-commandes';
 import { chargerReglesLivraisonAction } from './actions';
@@ -13,8 +13,9 @@ import { CommandesShopifyClient } from './CommandesShopifyClient';
  * incrémentale (ce qui a changé depuis la dernière fois) touche Shopify, et une commande livrée
  * sort du cache — retour utilisateur du 2026-09-02. */
 export default async function CommandesShopifyPage() {
+  const limite = limiteHistorique();
   const expeditions = await chargerExpeditionsSendcloud();
-  const commandes = await commandesShopifyEnCache(expeditions);
+  const commandes = await commandesShopifyEnCache(expeditions, limite);
   const [poids, classification, reglesLivraison, preparations] = await Promise.all([
     calculerPoidsCommandes(commandes),
     calculerClassificationCommandes(commandes),
@@ -30,6 +31,7 @@ export default async function CommandesShopifyPage() {
       classificationInitiale={[...classification]}
       reglesInitiales={reglesLivraison}
       preparationsInitiales={preparations}
+      limiteHistoriqueIso={limite}
     />
   );
 }

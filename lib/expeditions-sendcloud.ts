@@ -5,6 +5,7 @@
 // outil, et on garde le dernier statut connu en base pour l'affichage.
 import { recupererEnvoi } from './sendcloud';
 import { creerClientSupabaseServeur } from './supabase/server';
+import { paginerToutesLesLignes } from './supabase/pagination';
 
 export interface ExpeditionSendcloud {
   id: string;
@@ -133,14 +134,14 @@ export async function chargerExpeditionSendcloudPourCommande(commandeShopifyId: 
 /** Dernière expédition Sendcloud connue par commande Shopify. */
 export async function chargerExpeditionsSendcloud(): Promise<Map<number, ExpeditionSendcloud>> {
   const supabase = await creerClientSupabaseServeur();
-  const { data, error } = await supabase
-    .from('expeditions_sendcloud')
-    .select('*')
-    .order('cree_le', { ascending: true });
-  if (error) throw new Error(error.message);
+  // Paginé (2026-12-18) : PostgREST plafonne à 1000 lignes sans erreur, et le tri croissant gardait
+  // les 1000 PLUS ANCIENNES — les étiquettes récentes manquaient au-delà.
+  const data = await paginerToutesLesLignes<LigneBrute>((debut, fin) =>
+    supabase.from('expeditions_sendcloud').select('*').order('cree_le', { ascending: true }).range(debut, fin),
+  );
 
   const map = new Map<number, ExpeditionSendcloud>();
-  for (const l of (data ?? []) as LigneBrute[]) map.set(l.commande_shopify_id, versExpeditionSendcloud(l));
+  for (const l of data) map.set(l.commande_shopify_id, versExpeditionSendcloud(l));
   return map;
 }
 

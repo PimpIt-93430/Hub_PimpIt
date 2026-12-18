@@ -23,6 +23,7 @@ import type { ExpeditionSendcloud } from './expeditions-sendcloud';
 import { chargerExpeditionsLaPoste } from './expeditions-laposte';
 import { chargerStatutsSuivi } from './laposte';
 import { creerClientSupabaseServeur } from './supabase/server';
+import { paginerToutesLesLignes } from './supabase/pagination';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const MARGE_SECURITE_MS = 60_000;
@@ -32,6 +33,29 @@ const DELAI_SYNCHRO_MS = 8_000;
  * marge de suivi/réimpression) — âge (depuis la création Shopify de la commande) au-delà duquel une
  * commande sort du cache, quel que soit son statut de livraison. */
 const AGE_MAX_CACHE_MS = 182 * 24 * 60 * 60 * 1000;
+
+/** Commandes déjà traitées affichées tout de suite à l'ouverture de l'écran (cf. plus bas). */
+export const JOURS_IMMEDIATS = 14;
+
+export function limiteHistorique(): string {
+  return new Date(Date.now() - JOURS_IMMEDIATS * 24 * 3600 * 1000).toISOString();
+}
+
+/** Le reste du cache (commandes déjà traitées, plus anciennes que la limite), chargé après
+ * l'ouverture de l'écran pour la recherche et les onglets Expédiées / Livrées / etc. */
+export async function commandesShopifyHistorique(limiteHistoriqueIso: string): Promise<CommandeShopify[]> {
+  const supabase = await creerClientSupabaseServeur();
+  const lignes = await paginerToutesLesLignes<LigneBrute>((debut, fin) =>
+    supabase
+      .from('hub_commandes_shopify_cache')
+      .select('*')
+      .not('statut_expedition', 'in', '(a_creer,partielle)')
+      .lt('cree_le', limiteHistoriqueIso)
+      .order('cree_le', { ascending: false })
+      .range(debut, fin),
+  );
+  return lignes.map(versCommandeShopify);
+}
 
 interface LigneBrute {
   shopify_id: number;
@@ -216,6 +240,7 @@ async function synchroniser(
  * visite (audit latence du 2026-09-02). */
 export async function commandesShopifyEnCache(
   expeditionsSendcloud: Map<number, ExpeditionSendcloud>,
+  limiteHistoriqueIso: string,
 ): Promise<CommandeShopify[]> {
   const supabase = await creerClientSupabaseServeur();
 
@@ -252,18 +277,20 @@ export async function commandesShopifyEnCache(
   // ANCIENNES de la fenêtre de 6 mois (triées par cree_le décroissant) disparaissaient purement et
   // simplement de l'écran — recherche y compris — sans le moindre message d'erreur (#17933,
   // vieille de 3 mois, en a fait les frais). Boucle jusqu'à une page incomplète (fin des données).
-  const TAILLE_PAGE = 1000;
-  const lignes: LigneBrute[] = [];
-  for (let debut = 0; ; debut += TAILLE_PAGE) {
-    const { data, error } = await supabase
+  // Chargement en deux temps (retour utilisateur du 2026-12-18 : « ça met 10 ans à ouvrir les
+  // commandes ») : le cache fait ~14 000 commandes sur 6 mois, tout envoyer d'un coup au navigateur
+  // prenait des secondes. Ici seulement les commandes à traiter (pas encore créées / partielles,
+  // quel que soit leur âge) et celles des JOURS_IMMEDIATS derniers jours ; le reste arrive ensuite
+  // en arrière-plan via commandesShopifyHistorique (même limite, aucune commande en double ni
+  // oubliée entre les deux).
+  const lignes = await paginerToutesLesLignes<LigneBrute>((debut, fin) =>
+    supabase
       .from('hub_commandes_shopify_cache')
       .select('*')
+      .or(`statut_expedition.in.(a_creer,partielle),cree_le.gte.${limiteHistoriqueIso}`)
       .order('cree_le', { ascending: false })
-      .range(debut, debut + TAILLE_PAGE - 1);
-    if (error) throw new Error(error.message);
-    lignes.push(...(data as LigneBrute[]));
-    if (!data || data.length < TAILLE_PAGE) break;
-  }
+      .range(debut, fin),
+  );
   const commandes = lignes.map(versCommandeShopify);
 
   // Cf. retour utilisateur du 2026-12-02 ("il faut surtout pas qu'on voie des étiquettes déjà avec
