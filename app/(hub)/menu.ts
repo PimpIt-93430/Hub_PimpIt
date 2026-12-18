@@ -186,6 +186,15 @@ export const ESPACES: EspaceNav[] = [
           { href: '/tiktok-shop/analyse', label: 'Analyse TikTok & rentabilité', icone: '🎵', description: 'Les ventes TikTok et ce qu’elles rapportent.', admin: true },
         ],
       },
+      {
+        // Retour utilisateur du 2026-12-18 : l'analyse des pubs va dans Analyse, les changements
+        // de budget dans Tâches quotidiennes.
+        titre: 'Publicité',
+        liens: [
+          { href: '/pubs-meta', label: 'Pubs Meta', icone: '📣', description: 'Chaque campagne, ensemble et pub : ce qui rapporte et ce qui coûte.', admin: true },
+          { href: '/pubs', label: 'Dépenses pub par canal', icone: '💸', description: 'Meta, TikTok, Snap : ce qu’on paie chaque mois (Qonto).', admin: true },
+        ],
+      },
     ],
   },
   {
@@ -229,13 +238,11 @@ export const ESPACES: EspaceNav[] = [
         titre: 'Pubs',
         liens: [
           {
-            href: '/pubs',
+            href: '/pubs-meta/optimiser',
             label: 'Optimiser les pubs Meta',
             icone: '📣',
-            description: 'Voir quelle pub couper, laquelle pousser et avec quel budget.',
+            description: 'Les conseils du jour, les budgets et les pauses, envoyés à Meta en un clic.',
             admin: true,
-            aTravailler: true,
-            pourquoi: 'Bouton « Analyser » : quelle pub couper, laquelle pousser, quel budget.',
           },
         ],
       },
