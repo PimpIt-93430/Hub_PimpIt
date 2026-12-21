@@ -65,6 +65,8 @@ interface Profil {
 interface InfoRh {
   profile_id: string;
   exclure_heures_dimanche: boolean | null;
+  /** Forfait 35 h lundi → vendredi comme les admins, sans être admin (migration 0164). */
+  forfait_35h?: boolean | null;
 }
 
 const HEURES_ADMIN_PAR_JOUR = 7;
@@ -139,6 +141,7 @@ function calculerLignes(
   shifts: ShiftCalcul[],
   conges: CongeCalcul[],
   joursEcole: JourEcoleCalcul[],
+  forfait35h: Set<string> = new Set(),
 ): Ligne[] {
   const joursMoisStrict = datesDuMoisStrict(moisIso);
 
@@ -161,6 +164,30 @@ function calculerLignes(
         heuresDimanche: 0,
         heuresEcole: 0,
         heuresTravail: joursTravaillesAdmin * HEURES_ADMIN_PAR_JOUR,
+      };
+    }
+
+    // Forfait 35 h sans être admin (demande du 2026-12-21, Camille) : 7 h par jour ouvré du mois,
+    // sauf les jours de congé, de maladie et d'école (l'école reste comptée à part, 7 h par jour).
+    if (forfait35h.has(p.id)) {
+      const datesPrises = joursCongesDuMois(moisIso, p.id, conges);
+      const datesMaladie = joursMaladieDuMois(moisIso, p.id, conges);
+      const ecole = new Set(joursEcole.filter((j) => j.profile_id === p.id).map((j) => j.date));
+      const absents = new Set([...datesPrises, ...datesMaladie]);
+      const joursOuvres = joursMoisStrict.filter(estJourOuvre);
+      const joursEcoleOuvres = joursOuvres.filter((d) => ecole.has(d) && !absents.has(d)).length;
+      const joursTravailles = joursOuvres.filter((d) => !ecole.has(d) && !absents.has(d)).length;
+      return {
+        id: p.id,
+        nom: p.nom_complet || p.email,
+        type: LIBELLE_TYPE[p.type_contrat] ?? p.type_contrat,
+        nbJoursPris: datesPrises.length,
+        datesJoursPris: datesPrises.join(', '),
+        nbJoursMaladie: datesMaladie.length,
+        datesJoursMaladie: datesMaladie.join(', '),
+        heuresDimanche: 0,
+        heuresEcole: joursEcoleOuvres * HEURES_ADMIN_PAR_JOUR,
+        heuresTravail: joursTravailles * HEURES_ADMIN_PAR_JOUR,
       };
     }
 
@@ -414,9 +441,14 @@ export function ExportComptableClient({
     });
   };
 
+  const forfait35h = useMemo(
+    () => new Set(informationsRh.filter((r) => r.forfait_35h).map((r) => r.profile_id)),
+    [informationsRh],
+  );
+
   const lignesCalculees = useMemo(
-    () => calculerLignes(moisIso, profils, exclusionLocale, shifts, conges, joursEcole),
-    [moisIso, profils, exclusionLocale, shifts, conges, joursEcole],
+    () => calculerLignes(moisIso, profils, exclusionLocale, shifts, conges, joursEcole, forfait35h),
+    [moisIso, profils, exclusionLocale, shifts, conges, joursEcole, forfait35h],
   );
 
   const semainesParProfil = useMemo(() => {
@@ -647,7 +679,7 @@ export function ExportComptableClient({
           </p>
           <LegendeCalendrier />
           {profils
-            .filter((p) => p.role !== 'admin')
+            .filter((p) => p.role !== 'admin' && !forfait35h.has(p.id))
             .map((p, i, arr) => (
               <div key={p.id} className={i < arr.length - 1 ? 'print:break-after-page' : ''}>
                 <CarteCalendrierEmploye
@@ -913,7 +945,7 @@ export function ExportComptableClient({
             </p>
             <LegendeCalendrier />
             {profils
-              .filter((p) => p.role !== 'admin')
+              .filter((p) => p.role !== 'admin' && !forfait35h.has(p.id))
               .map((p) => (
                 <CarteCalendrierEmploye
                   key={p.id}
@@ -929,7 +961,7 @@ export function ExportComptableClient({
                   onReinitialiserEditions={() => reinitialiserEditionsCalendrier(p.id)}
                 />
               ))}
-            {profils.filter((p) => p.role !== 'admin').length === 0 && (
+            {profils.filter((p) => p.role !== 'admin' && !forfait35h.has(p.id)).length === 0 && (
               <p className="py-10 text-center text-sm text-slate-400">Personne à afficher.</p>
             )}
           </>

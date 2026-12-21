@@ -35,7 +35,7 @@ export default async function ExportComptablePage({
         .select('id, nom_complet, email, role, type_contrat')
         .eq('actif', true)
         .order('nom_complet', { ascending: true }),
-      supabase.from('informations_rh').select('profile_id, exclure_heures_dimanche'),
+      supabase.from('informations_rh').select('profile_id, exclure_heures_dimanche, forfait_35h'),
       supabase
         .from('planning_shifts')
         .select('profile_id, date, heure_debut, heure_fin, pause_debut, pause_fin')
