@@ -18,6 +18,9 @@ export type PinPerso = {
   titreProduit: string;
   variante: string | null;
   quantite: number;
+  /** Pin's à imprimer pour cette photo : quantité de la ligne × option « Quantité » du produit
+   * (« Pin's personnalisé avec photo », variantes 1/2/3/5/10 : « 2 » = 2 pin's de la même photo). */
+  exemplaires: number;
   statutExpedition: string | null;
   autresProprietes: { nom: string; valeur: string }[];
   imprimeLe: string | null;
@@ -45,6 +48,16 @@ type Ligne = {
  * 2026-12-17 : ~100 photos de novembre déjà envoyées remontaient sinon). Les autres commandes des
  * 60 derniers jours sont renvoyées aussi (aPreparer: false) pour l'onglet « Réimprimer ». */
 const JOURS_FENETRE = 60;
+
+/** Demande du 2026-12-21 (« tu ne prends pas en compte les fois où il y a deux pin's perso dans la
+ * commande ») : la variante du produit photo est un nombre de pin's (1, 2, 3, 5, 10), pas un
+ * modèle. Seulement pour le produit « avec photo » : le PVC (50 à 1000) ne passe pas par ce PDF. */
+function exemplairesParPhoto(l: Ligne): number {
+  const qte = Math.max(1, Number(l.quantite) || 1);
+  const v = (l.variante ?? '').trim();
+  const parVariante = /avec photo/i.test(l.titre) && /^\d{1,2}$/.test(v) ? Number(v) : 1;
+  return qte * Math.max(1, parVariante);
+}
 
 export async function chargerPinsPerso(): Promise<PinPerso[]> {
   const supabase = await creerClientSupabaseServeur();
@@ -89,6 +102,7 @@ export async function chargerPinsPerso(): Promise<PinPerso[]> {
           titreProduit: l.titre,
           variante: l.variante,
           quantite: l.quantite,
+          exemplaires: exemplairesParPhoto(l),
           statutExpedition: c.statut_expedition,
           autresProprietes: props.filter((x) => x !== p && !REGEX_IMAGE.test(String(x.valeur ?? '').trim())),
           imprimeLe: imprimes.get(url) ?? null,

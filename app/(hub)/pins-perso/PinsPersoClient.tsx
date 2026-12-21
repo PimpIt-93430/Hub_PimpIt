@@ -95,20 +95,23 @@ export function PinsPersoClient({ pins, commandesLot }: { pins: PinPerso[]; comm
     setPdfEnCours(true);
     const fenetre = window.open('', '_blank'); // ouverte tout de suite, sinon bloquée comme pop-up
     try {
-      // « 2/5 » : rang de la photo parmi TOUTES les photos de la commande.
+      // « 2/5 » : rang du pin's parmi TOUS les pin's perso de la commande. Une photo commandée en
+      // « Quantité 2 » (ou ×2) sort 2 fois dans le PDF (demande du 2026-12-21).
       const totaux = new Map<string, number>();
-      const rangParPhoto = new Map<string, number>();
+      const premierRang = new Map<string, number>();
       pins.forEach((p) => {
-        const n = (totaux.get(p.commandeNom) ?? 0) + 1;
-        totaux.set(p.commandeNom, n);
-        rangParPhoto.set(p.imageUrl, n);
+        const deja = totaux.get(p.commandeNom) ?? 0;
+        premierRang.set(p.imageUrl, deja + 1);
+        totaux.set(p.commandeNom, deja + p.exemplaires);
       });
-      const corps = liste.map((p) => ({
-        imageUrl: p.imageUrl,
-        commandeNom: p.commandeNom,
-        rang: rangParPhoto.get(p.imageUrl),
-        total: totaux.get(p.commandeNom),
-      }));
+      const corps = liste.flatMap((p) =>
+        Array.from({ length: p.exemplaires }, (_, k) => ({
+          imageUrl: p.imageUrl,
+          commandeNom: p.commandeNom,
+          rang: (premierRang.get(p.imageUrl) ?? 1) + k,
+          total: totaux.get(p.commandeNom),
+        })),
+      );
       const { genererPdfPinsPerso } = await import('@/lib/pins-perso-pdf');
       const octets = await genererPdfPinsPerso(corps);
       const url = URL.createObjectURL(new Blob([octets as BlobPart], { type: 'application/pdf' }));
@@ -156,7 +159,7 @@ export function PinsPersoClient({ pins, commandesLot }: { pins: PinPerso[]; comm
             disabled={pdfEnCours}
             className="ml-auto rounded-lg bg-pink-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
           >
-            {pdfEnCours ? 'PDF en cours…' : `PDF à imprimer (${visibles.length})`}
+            {pdfEnCours ? 'PDF en cours…' : `PDF à imprimer (${visibles.reduce((n, p) => n + p.exemplaires, 0)} pin's)`}
           </button>
         )}
       </div>
@@ -234,7 +237,10 @@ export function PinsPersoClient({ pins, commandesLot }: { pins: PinPerso[]; comm
                 <span className="text-sm text-slate-600">{p.client}</span>
                 <span className="mt-1 text-xs text-slate-500">
                   {p.titreProduit}
-                  {p.variante ? ` — ${p.variante}` : ''} · <b className="text-pink-600">×{p.quantite}</b>
+                  {p.variante && p.exemplaires === 1 ? ` — ${p.variante}` : ''} ·{' '}
+                  <b className={p.exemplaires > 1 ? 'rounded bg-pink-600 px-1.5 text-white' : 'text-pink-600'}>
+                    {p.exemplaires > 1 ? `${p.exemplaires} pin's de cette photo` : '×1'}
+                  </b>
                 </span>
                 {p.autresProprietes.map((x) => (
                   <span key={x.nom} className="text-xs font-semibold text-pink-600">

@@ -123,7 +123,14 @@ export async function genererPdfPinsPerso(pins: EntreePinPerso[], lire: LecteurI
   const pdf = await PDFDocument.create();
   pdf.setTitle("Pin's perso");
   const police = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const images = await Promise.all(pins.map((p) => chargerImage(pdf, p.imageUrl, lire)));
+  // Une même photo peut sortir plusieurs fois (« Quantité 2 ») : chargée une seule fois.
+  const parUrl = new Map<string, ReturnType<typeof chargerImage>>();
+  const images = await Promise.all(
+    pins.map((p) => {
+      if (!parUrl.has(p.imageUrl)) parUrl.set(p.imageUrl, chargerImage(pdf, p.imageUrl, lire));
+      return parUrl.get(p.imageUrl)!;
+    }),
+  );
   let page: PDFPage | null = null;
   pins.forEach((p, i) => {
     if (i % PAR_PAGE === 0) page = pdf.addPage([LARGEUR, HAUTEUR]);
