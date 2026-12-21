@@ -7,7 +7,7 @@ import ProprieteLigne from './ProprieteLigne';
 import type { ClassificationCommande } from '@/lib/classification-produits';
 import type { ExpeditionSendcloud } from '@/lib/expeditions-sendcloud';
 import { PRIX_LETTRE_VERTE_SUIVIE_HT } from '@/lib/laposte';
-import { chargerReglesLivraisonLocales, type RegleLivraison } from '@/lib/regles-livraison';
+import { chargerReglesLivraisonLocales, trouverRegle, type RegleLivraison } from '@/lib/regles-livraison';
 import type { CommandeShopify, StatutExpeditionCommande } from '@/lib/shopify';
 import { enregistrerReglesLivraison, rafraichirSuivisLivraison, verifierCommandesEnSuspens } from './actions';
 import { chargerExpediteur, type Expediteur, POIDS_PAR_DEFAUT_KG, prixInconnu, resoudreExpedition, type ResultatRoutage } from './expedition-commun';
@@ -562,9 +562,19 @@ export function CommandesShopifyClient({
               // l'étiquette qu'il faut réellement. Le mode de livraison Shopify prime désormais sur
               // la classification léger/lourd : "point relais" force toujours Sendcloud, seul à le
               // gérer, quel que soit le poids.
-              (classification.get(commandeOuverte.id) === 'leger' &&
-              commandeOuverte.adresseLivraison?.paysCode?.toUpperCase() === 'FR' &&
-              !/point\s*relais/i.test(commandeOuverte.moyenExpedition ?? '') ? (
+              // Cf. commande #31849 (Guadeloupe, 2026-12-21) : la lettre suivie avait été faite par
+              // l'impression en masse (règle DOM → La Poste), mais ce test « France seulement »
+              // affichait ici le panneau Sendcloud, sans l'étiquette ni « créer une nouvelle ».
+              // Même choix que l'impression en masse : la règle de livraison prime.
+              (!/point\s*relais/i.test(commandeOuverte.moyenExpedition ?? '') &&
+              (trouverRegle(
+                regles,
+                commandeOuverte.moyenExpedition,
+                classification.get(commandeOuverte.id) === 'leger' ? 'leger' : 'lourd',
+                commandeOuverte.adresseLivraison?.paysCode ?? null,
+              )?.transporteur === 'laposte' ||
+                (classification.get(commandeOuverte.id) === 'leger' &&
+                  commandeOuverte.adresseLivraison?.paysCode?.toUpperCase() === 'FR')) ? (
                 <PanneauExpeditionLaPoste
                   commande={commandeOuverte}
                   poidsConnuGrammes={poidsConnus.get(commandeOuverte.id)}
