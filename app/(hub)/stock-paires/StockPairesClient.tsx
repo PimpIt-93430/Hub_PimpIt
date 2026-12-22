@@ -9,12 +9,19 @@ import {
   definirStockInitialPopUp,
   demarrerCompteur,
   type BesoinChaussure,
+  type CategorieCompteur,
 } from './actions';
 
 const COULEURS = ['Noir', 'Kaki', 'Rose', 'Gris', 'Bleu', 'Marron', 'Enfant Noir', 'Enfant Violet'];
 const TAILLES = ['36-37', '38-39', '40-41', '41-42', '43-44', '45-46', '23-24', '25-26', '27-28', '29-30', '31-32', '33-34', '35-36'];
+// Coques (migration 0170) : une ligne par couleur, une case par modèle (champ `taille`).
+const MODELES = ['13/14/15', '13/14 Pro', '13/14 Pro Max', '15 Plus', '15 Pro', '15 Pro Max', '16', '16 Plus', '16 Pro', '16 Pro Max', '17', '17 Pro', '17 Pro Max'];
+const GRILLE = {
+  chaussures: { lignes: COULEURS, cases: TAILLES, chemin: '/stock-paires', mot: 'paires', enfants: true },
+  coques: { lignes: ['Noir', 'Rose'], cases: MODELES, chemin: '/stock-coques', mot: 'coques', enfants: false },
+} as const;
 
-type PopUp = { id: string; nom: string; chaussures_compteur_depuis: string | null };
+type PopUp = { id: string; nom: string; compteur_depuis: string | null };
 
 function CaseStock({ valeur, onEnregistrer }: { valeur: number; onEnregistrer: (n: number) => void }) {
   const [texte, setTexte] = useState(valeur > 0 ? String(valeur) : '');
@@ -41,7 +48,9 @@ export function StockPairesClient({
   stock,
   initiaux,
   besoinsInitiaux,
+  categorie = 'chaussures',
 }: {
+  categorie?: CategorieCompteur;
   popUps: PopUp[];
   popUp: PopUp;
   stock: { id: string; couleur: string; taille: string }[];
@@ -53,7 +62,8 @@ export function StockPairesClient({
   const [erreur, setErreur] = useState<string | null>(null);
   const [besoins, setBesoins] = useState(besoinsInitiaux);
   const besoinParId = new Map(besoins.map((b) => [b.chaussure_id, b]));
-  const actif = !!popUp.chaussures_compteur_depuis;
+  const grille = GRILLE[categorie];
+  const actif = !!popUp.compteur_depuis;
 
   // Cases du stock voulu : enregistrées en arrière-plan, sans recharger la page ni griser les
   // boutons (retour du 2026-12-22 : « démarrer » restait grisé pendant la saisie).
@@ -61,7 +71,7 @@ export function StockPairesClient({
   const enregistrerCase = (chaussureId: string, n: number) => {
     setErreur(null);
     setCasesEnCours((x) => x + 1);
-    definirStockInitialPopUp(popUp.id, chaussureId, n)
+    definirStockInitialPopUp(popUp.id, chaussureId, n, categorie)
       .catch((e) => setErreur(e instanceof Error ? e.message : String(e)))
       .finally(() => setCasesEnCours((x) => x - 1));
   };
@@ -91,13 +101,13 @@ export function StockPairesClient({
         {popUps.map((p) => (
           <button
             key={p.id}
-            onClick={() => router.push(`/stock-paires?popup=${p.id}`)}
+            onClick={() => router.push(`${grille.chemin}?popup=${p.id}`)}
             className={`rounded-full px-3 py-1.5 text-sm font-semibold ${
               p.id === popUp.id ? 'bg-pink-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
             {p.nom}
-            {p.chaussures_compteur_depuis ? ' ●' : ''}
+            {p.compteur_depuis ? ' ●' : ''}
           </button>
         ))}
       </div>
@@ -109,7 +119,7 @@ export function StockPairesClient({
           {actif ? (
             <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-700">
               Compteur démarré le{' '}
-              {new Date(popUp.chaussures_compteur_depuis!).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
+              {new Date(popUp.compteur_depuis!).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
             </span>
           ) : (
             <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-700">
@@ -125,7 +135,7 @@ export function StockPairesClient({
                   `Démarrer le compteur de ${popUp.nom} maintenant ? Les ventes seront comptées à partir de cet instant (les précédentes sont oubliées).`,
                 )
               )
-                lancer(() => demarrerCompteur(popUp.id));
+                lancer(() => demarrerCompteur(popUp.id, categorie));
             }}
             className="rounded-lg bg-pink-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-pink-700 disabled:opacity-60"
           >
@@ -135,7 +145,7 @@ export function StockPairesClient({
             <>
               <button
                 disabled={enCours}
-                onClick={() => lancer(async () => setBesoins(await actualiserCommande(popUp.id)))}
+                onClick={() => lancer(async () => setBesoins(await actualiserCommande(popUp.id, categorie)))}
                 className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
               >
                 Actualiser les ventes
@@ -144,7 +154,7 @@ export function StockPairesClient({
                 disabled={enCours}
                 onClick={() => {
                   if (confirm(`Arrêter le compteur de ${popUp.nom} ? L'app reviendra à la saisie à la main.`))
-                    lancer(() => arreterCompteur(popUp.id));
+                    lancer(() => arreterCompteur(popUp.id, categorie));
                 }}
                 className="text-sm font-semibold text-red-600 hover:underline disabled:opacity-60"
               >
@@ -155,14 +165,22 @@ export function StockPairesClient({
         </div>
         {actif && (
           <p className="text-sm text-slate-600">
-            Vendues depuis le démarrage : <b>{totaux.adultes}</b> adultes · <b>{totaux.enfants}</b> enfants — à ramener :{' '}
+            Vendues depuis le démarrage :{' '}
+            {grille.enfants ? (
+              <>
+                <b>{totaux.adultes}</b> adultes · <b>{totaux.enfants}</b> enfants
+              </>
+            ) : (
+              <b>{totaux.adultes}</b>
+            )}{' '}
+            — à ramener :{' '}
             <b className="text-pink-600">{totaux.aRamener}</b>
           </p>
         )}
       </div>
 
-      {COULEURS.map((couleur) => {
-        const cases = TAILLES.map((t) => stock.find((s) => s.couleur === couleur && s.taille === t)).filter(Boolean) as {
+      {grille.lignes.map((couleur) => {
+        const cases = grille.cases.map((t) => stock.find((s) => s.couleur === couleur && s.taille === t)).filter(Boolean) as {
           id: string;
           couleur: string;
           taille: string;
