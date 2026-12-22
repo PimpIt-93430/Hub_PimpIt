@@ -158,7 +158,6 @@ export const ESPACES: EspaceNav[] = [
         titre: 'Stock et prix',
         liens: [
           { href: '/stock', label: 'Stock pop-up', icone: '📊', description: 'Le stock de chaque pop-up.' },
-          { href: '/stock-cible', label: 'Stock cible', icone: '🎯', description: 'Le stock à avoir dans chaque pop-up.' },
           { href: '/stock-paires', label: 'Stock de paires', icone: '👟', description: 'Stock initial de chaque pop-up et paires vendues à ramener.', admin: true },
           { href: '/pins-prix', label: "Prix des pin's", icone: '💶', description: 'Les prix de vente par modèle.' },
         ],

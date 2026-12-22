@@ -6,7 +6,6 @@ import { useState, useTransition } from 'react';
 import {
   actualiserCommande,
   arreterCompteur,
-  copierStockCible,
   definirStockInitialPopUp,
   demarrerCompteur,
   type BesoinChaussure,
@@ -106,13 +105,6 @@ export function StockPairesClient({
               Compteur pas démarré : l&apos;app garde la saisie à la main
             </span>
           )}
-          <button
-            disabled={enCours}
-            onClick={() => lancer(() => copierStockCible(popUp.id))}
-            className="rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-60"
-          >
-            Recopier le stock cible commun comme stock voulu
-          </button>
           <button
             disabled={enCours}
             onClick={() => {
