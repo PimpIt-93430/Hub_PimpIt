@@ -130,12 +130,19 @@ export function StockPairesClient({
           <button
             disabled={enCours}
             onClick={() => {
+              const premier = actif
+                ? `Repartir de zéro pour ${popUp.nom} ? Les ventes comptées jusqu'ici seront oubliées et le stock voulu deviendra le stock de départ.`
+                : `Démarrer le compteur de ${popUp.nom} maintenant ? Les ventes seront comptées à partir de cet instant (les précédentes sont oubliées).`;
+              if (!confirm(premier)) return;
+              // Repartir de zéro : deuxième confirmation (demande du 2026-12-22).
               if (
-                confirm(
-                  `Démarrer le compteur de ${popUp.nom} maintenant ? Les ventes seront comptées à partir de cet instant (les précédentes sont oubliées).`,
+                actif &&
+                !confirm(
+                  `Sûr ? ${popUp.nom} doit avoir en main tout son stock voulu de ${grille.mot} MAINTENANT, sinon ce qui manque ne sera jamais ramené.`,
                 )
               )
-                lancer(() => demarrerCompteur(popUp.id, categorie));
+                return;
+              lancer(() => demarrerCompteur(popUp.id, categorie));
             }}
             className="rounded-lg bg-pink-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-pink-700 disabled:opacity-60"
           >
