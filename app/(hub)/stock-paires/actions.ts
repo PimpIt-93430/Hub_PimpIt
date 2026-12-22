@@ -36,7 +36,6 @@ export async function definirStockInitialPopUp(popUpId: string, chaussureId: str
     .from('chaussures_stock_pop_up')
     .upsert({ pop_up_id: popUpId, chaussure_id: chaussureId, stock_initial: quantite, maj_le: new Date().toISOString() });
   if (error) throw new Error(error.message);
-  revalidatePath('/stock-paires');
 }
 
 /** Démarre (ou relance) le compteur : les ventes comptent à partir de maintenant, et le stock voulu
@@ -50,6 +49,23 @@ export async function demarrerCompteur(popUpId: string) {
     .eq('pop_up_id', popUpId);
   if (e1) throw new Error(e1.message);
   if ((voulus ?? []).length === 0) throw new Error("Entre d'abord le stock voulu de ce pop-up.");
+  // Une commande de paires encore en cours (faite avant le compteur) fausserait le départ : on
+  // attend qu'elle soit reçue (le stock voulu est alors vraiment en main).
+  const { data: enCours, error: e3 } = await supabase
+    .from('commandes_produits')
+    .select('demandee_at, lignes:commande_produits_lignes(categorie)')
+    .eq('pop_up_id', popUpId)
+    .neq('statut', 'recue');
+  if (e3) throw new Error(e3.message);
+  const avecPaires = ((enCours ?? []) as { demandee_at: string; lignes: { categorie: string }[] }[]).find((c) =>
+    c.lignes.some((l) => l.categorie === 'chaussures'),
+  );
+  if (avecPaires) {
+    const n = avecPaires.lignes.filter((l) => l.categorie === 'chaussures').length;
+    throw new Error(
+      `Ce pop-up a encore une commande de paires en cours (${n} ligne${n > 1 ? 's' : ''}, du ${new Date(avecPaires.demandee_at).toLocaleDateString('fr-FR')}). Démarre le compteur une fois qu'elle est reçue et rangée : le stock voulu sera alors vraiment en main.`,
+    );
+  }
   const { error: e2 } = await supabase.from('chaussures_stock_pop_up').upsert(
     (voulus ?? []).map((v) => ({
       pop_up_id: popUpId,

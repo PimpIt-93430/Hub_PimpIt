@@ -55,6 +55,17 @@ export function StockPairesClient({
   const besoinParId = new Map(besoins.map((b) => [b.chaussure_id, b]));
   const actif = !!popUp.chaussures_compteur_depuis;
 
+  // Cases du stock voulu : enregistrées en arrière-plan, sans recharger la page ni griser les
+  // boutons (retour du 2026-12-22 : « démarrer » restait grisé pendant la saisie).
+  const [casesEnCours, setCasesEnCours] = useState(0);
+  const enregistrerCase = (chaussureId: string, n: number) => {
+    setErreur(null);
+    setCasesEnCours((x) => x + 1);
+    definirStockInitialPopUp(popUp.id, chaussureId, n)
+      .catch((e) => setErreur(e instanceof Error ? e.message : String(e)))
+      .finally(() => setCasesEnCours((x) => x - 1));
+  };
+
   const lancer = (f: () => Promise<unknown>) => {
     setErreur(null);
     demarrer(async () => {
@@ -105,6 +116,7 @@ export function StockPairesClient({
               Compteur pas démarré : l&apos;app garde la saisie à la main
             </span>
           )}
+          {casesEnCours > 0 && <span className="text-xs text-slate-400">Enregistrement…</span>}
           <button
             disabled={enCours}
             onClick={() => {
@@ -169,7 +181,7 @@ export function StockPairesClient({
                     <span className="mb-1 text-[11px] font-semibold text-slate-400">{c.taille}</span>
                     <CaseStock
                       valeur={initiaux[c.id] ?? 0}
-                      onEnregistrer={(n) => lancer(() => definirStockInitialPopUp(popUp.id, c.id, n))}
+                      onEnregistrer={(n) => enregistrerCase(c.id, n)}
                     />
                     {actif && b && (
                       <span className="mt-1 text-center text-[10px] leading-tight text-slate-500">
