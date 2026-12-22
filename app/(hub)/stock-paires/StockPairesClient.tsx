@@ -111,21 +111,21 @@ export function StockPairesClient({
             onClick={() => lancer(() => copierStockCible(popUp.id))}
             className="rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-60"
           >
-            Recopier le stock cible commun
+            Recopier le stock cible commun comme stock voulu
           </button>
           <button
             disabled={enCours}
             onClick={() => {
               if (
                 confirm(
-                  `${popUp.nom} a-t-il son stock initial complet maintenant ? Les ventes seront comptées à partir de cet instant (les précédentes sont oubliées).`,
+                  `Démarrer le compteur de ${popUp.nom} maintenant ? Les ventes seront comptées à partir de cet instant (les précédentes sont oubliées).`,
                 )
               )
                 lancer(() => demarrerCompteur(popUp.id));
             }}
             className="rounded-lg bg-pink-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-pink-700 disabled:opacity-60"
           >
-            {actif ? 'Stock complet aujourd’hui : repartir de zéro' : 'Le stock est complet : démarrer le compteur'}
+            {actif ? 'Repartir de zéro aujourd’hui' : 'Démarrer le compteur des ventes'}
           </button>
           {actif && (
             <>
@@ -166,7 +166,9 @@ export function StockPairesClient({
         if (cases.length === 0) return null;
         return (
           <div key={couleur} className="mb-4 rounded-2xl border border-slate-200 bg-white p-4">
-            <p className="mb-3 font-bold text-slate-900">{couleur}</p>
+            <p className="mb-3 font-bold text-slate-900">
+              {couleur} <span className="text-xs font-normal text-slate-400">— stock voulu</span>
+            </p>
             <div className="flex flex-wrap gap-4">
               {cases.map((c) => {
                 const b = besoinParId.get(c.id);
@@ -180,7 +182,7 @@ export function StockPairesClient({
                     {actif && b && (
                       <span className="mt-1 text-center text-[10px] leading-tight text-slate-500">
                         {b.vendues > 0 && <span className="block">{b.vendues} vendue{b.vendues > 1 ? 's' : ''}</span>}
-                        <span className={`block ${b.stock_estime < 0 ? 'font-bold text-red-600' : ''}`}>reste ≈ {b.stock_estime}</span>
+                        <span className={`block ${b.stock_estime < 0 ? 'font-bold text-red-600' : ''}`}>reste {b.stock_estime}</span>
                         {b.a_ramener > 0 && <span className="block font-bold text-pink-600">à ramener {b.a_ramener}</span>}
                         {b.en_route > 0 && <span className="block text-sky-600">en route {b.en_route}</span>}
                       </span>

@@ -5,7 +5,7 @@ import { chargerBesoins } from './actions';
 import { StockPairesClient } from './StockPairesClient';
 
 /** Stock de paires par pop-up (demande du 2026-12-22) : stock initial pointure par pointure, puis
- * compteur des ventes SumUp — à ramener = vendues − reçues − en route depuis le démarrage. La
+ * compteur des ventes SumUp — à ramener = stock voulu − paires restantes (départ + reçues − vendues) − en route. La
  * commande du pop-up suit ces chiffres jusqu'à ce que le local commence à la préparer. */
 export default async function StockPairesPage({ searchParams }: { searchParams: Promise<{ popup?: string }> }) {
   await exigerAdmin();
@@ -24,9 +24,9 @@ export default async function StockPairesPage({ searchParams }: { searchParams: 
     <div>
       <h1 className="mb-1 text-2xl font-bold text-slate-900">Stock de paires</h1>
       <p className="mb-6 text-sm text-slate-400">
-        Stock initial de chaque pop-up, pointure par pointure. Une fois le compteur démarré, chaque vente SumUp est
-        comptée : la commande du pop-up propose de ramener les paires vendues (moins celles déjà reçues ou en route),
-        et se met à jour chaque nuit jusqu&apos;à ce que le local commence à la préparer.
+        Stock voulu de chaque pop-up, pointure par pointure (modifiable à tout moment). Une fois le compteur démarré,
+        chaque vente SumUp est comptée : paires à ramener = stock voulu − paires restantes (départ + reçues − vendues). La commande
+        du pop-up se met à jour chaque nuit jusqu&apos;à ce que le local commence à la préparer.
       </p>
       {choisi ? (
         <StockPairesClient
