@@ -26,6 +26,31 @@ import {
  * principe que les lignes du résumé mensuel, cf. plus bas). */
 type EditionsCalendrier = Record<string, Record<string, number>>;
 
+/** Absences aux cours (alternants), en heures par jour — demande du 2026-12-23 : « je mets absence
+ * 4 h et au-dessus le temps travaillé ». Stockées à part (clé localStorage distincte) pour ne
+ * jamais toucher aux heures déjà corrigées ; purement informatif, ne change aucun total. */
+type AbsencesCours = Record<string, Record<string, number>>;
+
+function totalAbsencesCoursMois(profileId: string, moisIso: string, absences: AbsencesCours): number {
+  const prefixe = moisIso.slice(0, 7);
+  const total = Object.entries(absences[profileId] ?? {})
+    .filter(([d, h]) => d.startsWith(prefixe) && h > 0)
+    .reduce((t, [, h]) => t + h, 0);
+  return Math.round(total * 100) / 100;
+}
+
+function datesAbsencesCoursMois(profileId: string, moisIso: string, absences: AbsencesCours): string {
+  const prefixe = moisIso.slice(0, 7);
+  return Object.entries(absences[profileId] ?? {})
+    .filter(([d, h]) => d.startsWith(prefixe) && h > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([d, h]) => {
+      const dt = new Date(`${d}T00:00:00`);
+      return `${dt.getDate()}/${dt.getMonth() + 1} (${formatDureeHeures(h)})`;
+    })
+    .join(', ');
+}
+
 function heuresJourResolues(profileId: string, jour: JourCalendrier, editions: EditionsCalendrier): number {
   const correction = editions[profileId]?.[jour.date];
   return correction ?? jour.heuresAffichees;
@@ -226,15 +251,20 @@ function CelluleJour({
   editable,
   editions,
   onModifierHeure,
+  absenceCours,
+  onModifierAbsence,
 }: {
   jour: JourCalendrier;
   profileId: string;
   editable: boolean;
   editions: EditionsCalendrier;
   onModifierHeure: (dateIso: string, valeur: number) => void;
+  absenceCours: number;
+  onModifierAbsence: (dateIso: string, valeur: number) => void;
 }) {
   const d = new Date(`${jour.date}T00:00:00`);
   const heures = heuresJourResolues(profileId, jour, editions);
+  const [saisieAbsence, setSaisieAbsence] = useState(false);
   return (
     <td
       className={`border-b border-slate-200 px-2 py-1.5 align-top ${jour.horsMois ? 'text-slate-300' : ''} ${
@@ -270,6 +300,33 @@ function CelluleJour({
         {jour.estConge && <span className="text-red-500">Congé</span>}
         {jour.estMaladie && <span className="text-purple-600">Maladie</span>}
         {jour.estDimanche && jour.heuresReelles > 0 && <span className="text-amber-600">Dimanche</span>}
+        {!jour.horsMois && editable && (absenceCours > 0 || saisieAbsence) ? (
+          <label className="flex items-center gap-1 text-orange-600">
+            Abs. cours
+            <input
+              type="number"
+              step="0.25"
+              min="0"
+              autoFocus={saisieAbsence && absenceCours <= 0}
+              value={absenceCours || ''}
+              onChange={(e) => onModifierAbsence(jour.date, Number(e.target.value))}
+              onBlur={() => setSaisieAbsence(false)}
+              className="w-10 rounded border border-orange-200 bg-orange-50 px-0.5 text-[10px] font-bold text-orange-700 focus:outline-none"
+            />
+            h
+          </label>
+        ) : !jour.horsMois && editable ? (
+          <button
+            type="button"
+            onClick={() => setSaisieAbsence(true)}
+            title="Ajouter une absence aux cours ce jour-là (n'efface pas les heures travaillées)"
+            className="text-left text-slate-300 hover:text-orange-600 print:hidden"
+          >
+            + abs. cours
+          </button>
+        ) : (
+          absenceCours > 0 && !jour.horsMois && <span className="text-orange-600">Absence cours {formatDureeHeures(absenceCours)}</span>
+        )}
       </div>
     </td>
   );
@@ -287,6 +344,7 @@ function LegendeCalendrier() {
       <span className="text-cyan-600">École — jour d&apos;école (compté dans le total semaine)</span>
       <span className="text-red-500">Congé — congé posé</span>
       <span className="text-purple-600">Maladie — absence maladie</span>
+      <span className="text-orange-600">Absence cours — heures d&apos;absence injustifiée aux cours (hors total)</span>
     </div>
   );
 }
@@ -302,7 +360,13 @@ function CarteCalendrierEmploye({
   editions,
   onModifierHeure,
   onReinitialiserEditions,
+  moisIso,
+  absences,
+  onModifierAbsence,
 }: {
+  moisIso: string;
+  absences: AbsencesCours;
+  onModifierAbsence: (dateIso: string, valeur: number) => void;
   profil: Profil;
   semaines: SemaineCalendrier[];
   heuresEcoleMois: number;
@@ -375,6 +439,8 @@ function CarteCalendrierEmploye({
                   editable={editable}
                   editions={editions}
                   onModifierHeure={onModifierHeure}
+                  absenceCours={absences[profil.id]?.[j.date] ?? 0}
+                  onModifierAbsence={onModifierAbsence}
                 />
               ))}
               <td className="border-b border-slate-200 px-2 py-1.5 align-top">
@@ -392,6 +458,12 @@ function CarteCalendrierEmploye({
         <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">
           Dont {formatDureeHeures(heuresEcoleMois)} d&apos;école ce mois ({heuresEcoleMois / HEURES_ECOLE_PAR_JOUR} jour
           {heuresEcoleMois / HEURES_ECOLE_PAR_JOUR > 1 ? 's' : ''}) — déjà comptée dans le total.
+        </div>
+      )}
+      {totalAbsencesCoursMois(profil.id, moisIso, absences) > 0 && (
+        <div className="border-t border-slate-100 px-4 py-2 text-[11px] font-semibold text-orange-600">
+          Absences injustifiées aux cours : {formatDureeHeures(totalAbsencesCoursMois(profil.id, moisIso, absences))} —{' '}
+          {datesAbsencesCoursMois(profil.id, moisIso, absences)} (non déduites du total).
         </div>
       )}
     </div>
@@ -493,6 +565,34 @@ export function ExportComptableClient({
         localStorage.setItem(cleStockageCalendrier(moisIso), JSON.stringify(suivant));
       } catch {
         /* navigation privée / quota dépassé — la correction reste au moins visible en mémoire. */
+      }
+      return suivant;
+    });
+  };
+
+  const cleStockageAbsences = (mois: string) => `export-comptable:absences-cours:${mois}`;
+  const [absencesCours, setAbsencesCours] = useState<AbsencesCours>({});
+
+  useEffect(() => {
+    try {
+      const sauvegarde = localStorage.getItem(cleStockageAbsences(moisIso));
+      setAbsencesCours(sauvegarde ? (JSON.parse(sauvegarde) as AbsencesCours) : {});
+    } catch {
+      setAbsencesCours({});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moisIso]);
+
+  const modifierAbsenceCours = (profileId: string, dateIso: string, valeur: number) => {
+    setAbsencesCours((prev) => {
+      const duProfil = { ...prev[profileId] };
+      if (valeur > 0) duProfil[dateIso] = valeur;
+      else delete duProfil[dateIso];
+      const suivant = { ...prev, [profileId]: duProfil };
+      try {
+        localStorage.setItem(cleStockageAbsences(moisIso), JSON.stringify(suivant));
+      } catch {
+        /* idem ci-dessus */
       }
       return suivant;
     });
@@ -640,6 +740,7 @@ export function ExportComptableClient({
                 <th className="px-2 py-1.5 font-semibold">Dates maladie</th>
                 <th className="px-2 py-1.5 font-semibold">Heures dim.</th>
                 <th className="px-2 py-1.5 font-semibold">Heures école</th>
+                <th className="px-2 py-1.5 font-semibold">Abs. cours</th>
                 <th className="px-2 py-1.5 font-semibold">Heures travail</th>
               </tr>
             </thead>
@@ -654,6 +755,11 @@ export function ExportComptableClient({
                   <td className="border-b border-slate-200 px-2 py-1.5">{l.datesJoursMaladie || '—'}</td>
                   <td className="border-b border-slate-200 px-2 py-1.5">{l.heuresDimanche}</td>
                   <td className="border-b border-slate-200 px-2 py-1.5">{l.heuresEcole}</td>
+                  <td className="border-b border-slate-200 px-2 py-1.5">
+                    {totalAbsencesCoursMois(l.id, moisIso, absencesCours) > 0
+                      ? `${totalAbsencesCoursMois(l.id, moisIso, absencesCours)} (${datesAbsencesCoursMois(l.id, moisIso, absencesCours)})`
+                      : '—'}
+                  </td>
                   <td className="border-b border-slate-200 px-2 py-1.5">{l.heuresTravail}</td>
                 </tr>
               ))}
@@ -693,6 +799,9 @@ export function ExportComptableClient({
                   editions={editionsCalendrier}
                   onModifierHeure={() => {}}
                   onReinitialiserEditions={() => {}}
+                  moisIso={moisIso}
+                  absences={absencesCours}
+                  onModifierAbsence={() => {}}
                 />
               </div>
             ))}
@@ -802,6 +911,7 @@ export function ExportComptableClient({
                     <th className="px-4 py-3">Dates maladie</th>
                     <th className="px-4 py-3">Heures dimanche</th>
                     <th className="px-4 py-3">Heures école</th>
+                    <th className="px-4 py-3" title="Saisies dans le calendrier détaillé (+ abs. cours)">Abs. cours</th>
                     <th className="px-4 py-3">Heures travail</th>
                     <th className="px-4 py-3" />
                   </tr>
@@ -885,6 +995,15 @@ export function ExportComptableClient({
                           className="w-24 rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-sm focus:border-indigo-300 focus:bg-white focus:outline-none"
                         />
                       </td>
+                      <td className="px-4 py-2.5 text-xs font-semibold text-orange-600">
+                        {totalAbsencesCoursMois(l.id, moisIso, absencesCours) > 0 ? (
+                          <span title={datesAbsencesCoursMois(l.id, moisIso, absencesCours)}>
+                            {formatDureeHeures(totalAbsencesCoursMois(l.id, moisIso, absencesCours))}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5">
                         <input
                           type="number"
@@ -908,7 +1027,7 @@ export function ExportComptableClient({
                   ))}
                   {lignes.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-400">
+                      <td colSpan={12} className="px-4 py-10 text-center text-sm text-slate-400">
                         Personne à afficher pour ce mois.
                       </td>
                     </tr>
@@ -959,6 +1078,9 @@ export function ExportComptableClient({
                   editions={editionsCalendrier}
                   onModifierHeure={(dateIso, valeur) => modifierHeureCalendrier(p.id, dateIso, valeur)}
                   onReinitialiserEditions={() => reinitialiserEditionsCalendrier(p.id)}
+                  moisIso={moisIso}
+                  absences={absencesCours}
+                  onModifierAbsence={(dateIso, valeur) => modifierAbsenceCours(p.id, dateIso, valeur)}
                 />
               ))}
             {profils.filter((p) => p.role !== 'admin' && !forfait35h.has(p.id)).length === 0 && (
