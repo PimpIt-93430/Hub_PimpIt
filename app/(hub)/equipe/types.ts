@@ -90,6 +90,7 @@ export interface InformationsRh {
   autorisation_travail: string | null;
 
   exclure_heures_dimanche: boolean | null;
+  exclure_export_comptable: boolean | null;
   sumup_email: string | null;
 }
 

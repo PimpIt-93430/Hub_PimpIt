@@ -70,6 +70,11 @@ export function OngletContrat({
           valeur={form.exclure_heures_dimanche ?? false}
           onChange={(v) => onChange({ exclure_heures_dimanche: v })}
         />
+        <ChampBool
+          label="Ne pas faire apparaître dans l'export comptable"
+          valeur={form.exclure_export_comptable ?? false}
+          onChange={(v) => onChange({ exclure_export_comptable: v })}
+        />
       </Section>
     </div>
   );

@@ -661,9 +661,13 @@ export function ExportComptableClient({
   conges,
   joursEcole,
   etatsPartages,
+  profilsExclus,
 }: {
   moisIso: string;
   etatsPartages: EtatsExport;
+  /** Personnes cochées « Ne pas faire apparaître dans l'export comptable » : leur ligne est aussi
+   * retirée d'un résumé déjà enregistré. */
+  profilsExclus: string[];
   profils: Profil[];
   informationsRh: InfoRh[];
   shifts: ShiftCalcul[];
@@ -826,9 +830,10 @@ export function ExportComptableClient({
     if (!Array.isArray(etatSauve.lignes)) return defaut;
     // Export sauvegardé avant l'ajout de l'absence maladie : on complète ces deux champs depuis le
     // calcul, sans toucher aux autres modifications manuelles.
+    const exclus = new Set(profilsExclus);
     return {
       notes: etatSauve.notes ?? '',
-      lignes: etatSauve.lignes.map((l) => {
+      lignes: etatSauve.lignes.filter((l) => l.manuelle || !exclus.has(l.id)).map((l) => {
         if (l.nbJoursMaladie !== undefined) return l;
         const calculee = lignesCalculees.find((c) => c.id === l.id);
         return { ...l, nbJoursMaladie: calculee?.nbJoursMaladie ?? 0, datesJoursMaladie: calculee?.datesJoursMaladie ?? '' };

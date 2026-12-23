@@ -36,7 +36,7 @@ export default async function ExportComptablePage({
         .select('id, nom_complet, email, role, type_contrat')
         .eq('actif', true)
         .order('nom_complet', { ascending: true }),
-      supabase.from('informations_rh').select('profile_id, exclure_heures_dimanche, forfait_35h'),
+      supabase.from('informations_rh').select('profile_id, exclure_heures_dimanche, forfait_35h, exclure_export_comptable'),
       supabase
         .from('planning_shifts')
         .select('profile_id, date, heure_debut, heure_fin, pause_debut, pause_fin')
@@ -50,6 +50,8 @@ export default async function ExportComptablePage({
       supabase.from('jours_ecole_alternant').select('profile_id, date').gte('date', debutFenetre).lte('date', finFenetre),
     ]);
   const etatsPartages = await lireEtatsExport(debutIso);
+  // Personnes cochées « Ne pas faire apparaître dans l'export comptable » (fiche employé > Contrat).
+  const exclus = new Set((informationsRh ?? []).filter((r) => r.exclure_export_comptable).map((r) => r.profile_id));
 
   return (
     <div>
@@ -61,12 +63,13 @@ export default async function ExportComptablePage({
 
       <ExportComptableClient
         moisIso={debutIso}
-        profils={profils ?? []}
+        profils={(profils ?? []).filter((p) => !exclus.has(p.id))}
         informationsRh={informationsRh ?? []}
         shifts={shifts ?? []}
         conges={conges ?? []}
         joursEcole={joursEcole ?? []}
         etatsPartages={etatsPartages}
+        profilsExclus={[...exclus]}
       />
     </div>
   );
