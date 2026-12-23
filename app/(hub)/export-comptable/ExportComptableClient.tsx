@@ -1,10 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { ajouterJours, dateEnISO, formatDureeHeures } from '../planning/dateUtils';
-import { definirExclusionDimanche } from './actions';
+import {
+  definirExclusionDimanche,
+  enregistrerEtatExport,
+  lireEtatsExport,
+  type CleEtatExport,
+  type EtatsExport,
+} from './actions';
 import {
   calculerSemainesProfil,
   HEURES_ECOLE_PAR_JOUR,
@@ -534,6 +540,119 @@ function CarteCalendrierEmploye({
   );
 }
 
+/** État de l'export partagé entre tous les admins (table export_comptable_etats, cf. demande du
+ * 2026-12-23 : « quand on fait une modif faudrait que ça fasse pour tout le monde »). La valeur
+ * de la base l'emporte ; si la base n'a encore rien pour ce mois, l'ancienne sauvegarde de ce
+ * navigateur (localStorage) est reprise puis envoyée en base, pour ne rien perdre de ce qui avait
+ * déjà été rempli. Chaque modification part en base (~0,5 s après), et les modifications des
+ * autres admins arrivent par `distant` (relu toutes les 15 s et au retour sur l'onglet), sauf
+ * pendant qu'une modification locale est en cours d'envoi. */
+function useEtatPartage<T>({
+  moisIso,
+  cle,
+  initialServeur,
+  distant,
+  defaut,
+  normaliser,
+  cleLocale,
+}: {
+  moisIso: string;
+  cle: CleEtatExport;
+  initialServeur: { valeur: unknown; updated_at: string } | undefined;
+  distant: { valeur: unknown; updated_at: string } | undefined;
+  defaut: () => T;
+  normaliser: (brut: unknown) => T;
+  cleLocale: string;
+}): [T, (calcul: (prec: T) => T) => void] {
+  const [valeur, setValeur] = useState<T>(() => (initialServeur ? normaliser(initialServeur.valeur) : defaut()));
+  const [moisCharge, setMoisCharge] = useState(moisIso);
+  const valeurRef = useRef(valeur);
+  const versionRef = useRef<string | null>(initialServeur?.updated_at ?? null);
+  const enAttenteRef = useRef<{ minuteur: ReturnType<typeof setTimeout>; envoi: () => void } | null>(null);
+  const envoisEnCoursRef = useRef(0);
+
+  // Changement de mois : on repart de ce que le serveur a renvoyé pour le nouveau mois.
+  if (moisCharge !== moisIso) {
+    const v = initialServeur ? normaliser(initialServeur.valeur) : defaut();
+    setMoisCharge(moisIso);
+    setValeur(v);
+  }
+
+  const envoyer = (mois: string, v: T) => {
+    envoisEnCoursRef.current += 1;
+    enregistrerEtatExport(mois, cle, v)
+      .then((version) => {
+        if (mois === moisIso) versionRef.current = version;
+      })
+      .catch((e) => console.error('[export-comptable] enregistrement', cle, e))
+      .finally(() => {
+        envoisEnCoursRef.current -= 1;
+      });
+  };
+
+  useEffect(() => {
+    valeurRef.current = initialServeur ? normaliser(initialServeur.valeur) : defaut();
+    versionRef.current = initialServeur?.updated_at ?? null;
+    if (!initialServeur) {
+      // Rien en base pour ce mois : reprise de l'ancienne sauvegarde de ce navigateur.
+      try {
+        const sauvegarde = localStorage.getItem(cleLocale);
+        if (sauvegarde) {
+          const v = normaliser(JSON.parse(sauvegarde));
+          valeurRef.current = v;
+          setValeur(v);
+          envoyer(moisIso, v);
+        }
+      } catch {
+        /* sauvegarde illisible : on garde le calcul */
+      }
+    }
+    return () => {
+      // Modification encore en attente au moment de quitter le mois : on l'envoie tout de suite.
+      if (enAttenteRef.current) {
+        clearTimeout(enAttenteRef.current.minuteur);
+        enAttenteRef.current.envoi();
+        enAttenteRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moisIso]);
+
+  // Modification faite par un autre admin.
+  useEffect(() => {
+    if (!distant || distant.updated_at === versionRef.current) return;
+    if (enAttenteRef.current || envoisEnCoursRef.current > 0) return;
+    versionRef.current = distant.updated_at;
+    const v = normaliser(distant.valeur);
+    valeurRef.current = v;
+    setValeur(v);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [distant]);
+
+  const modifier = (calcul: (prec: T) => T) => {
+    const suivant = calcul(valeurRef.current);
+    valeurRef.current = suivant;
+    setValeur(suivant);
+    try {
+      localStorage.setItem(cleLocale, JSON.stringify(suivant));
+    } catch {
+      /* navigation privée / quota dépassé */
+    }
+    if (enAttenteRef.current) clearTimeout(enAttenteRef.current.minuteur);
+    const mois = moisIso;
+    const envoi = () => envoyer(mois, valeurRef.current);
+    enAttenteRef.current = {
+      envoi,
+      minuteur: setTimeout(() => {
+        enAttenteRef.current = null;
+        envoi();
+      }, 500),
+    };
+  };
+
+  return [valeur, modifier];
+}
+
 export function ExportComptableClient({
   moisIso,
   profils,
@@ -541,8 +660,10 @@ export function ExportComptableClient({
   shifts,
   conges,
   joursEcole,
+  etatsPartages,
 }: {
   moisIso: string;
+  etatsPartages: EtatsExport;
   profils: Profil[];
   informationsRh: InfoRh[];
   shifts: ShiftCalcul[];
@@ -550,6 +671,28 @@ export function ExportComptableClient({
   joursEcole: JourEcoleCalcul[];
 }) {
   const router = useRouter();
+
+  // Relecture régulière de l'état partagé (modifications des autres admins).
+  const [etatsDistants, setEtatsDistants] = useState<EtatsExport>(etatsPartages);
+  useEffect(() => {
+    setEtatsDistants(etatsPartages);
+    let actif = true;
+    const relire = () => {
+      if (document.visibilityState !== 'visible') return;
+      lireEtatsExport(moisIso)
+        .then((e) => {
+          if (actif) setEtatsDistants(e);
+        })
+        .catch(() => {});
+    };
+    const minuteur = setInterval(relire, 15000);
+    window.addEventListener('focus', relire);
+    return () => {
+      actif = false;
+      clearInterval(minuteur);
+      window.removeEventListener('focus', relire);
+    };
+  }, [moisIso, etatsPartages]);
   const [vue, setVue] = useState<'resume' | 'calendrier'>('resume');
 
   // État local optimiste pour la case "exclure dimanche" (cf. definirExclusionDimanche) — reflète
@@ -604,171 +747,113 @@ export function ExportComptableClient({
     return map;
   }, [moisIso, profils, exclusionLocale, shifts, conges, joursEcole]);
 
-  // Corrections manuelles des heures par jour, vue calendrier (cf. retour utilisateur : "il
-  // faudrait pouvoir faire des modifications des heures sur les jours avant d'enregistrer en pdf")
-  // — jamais en base (cf. réponse à la question posée avant de construire cet écran : uniquement
-  // l'export, aucun impact sur le vrai planning), persisté dans localStorage par mois comme le
-  // reste de cet export.
-  const cleStockageCalendrier = (mois: string) => `export-comptable:calendrier:${mois}`;
-  const [editionsCalendrier, setEditionsCalendrier] = useState<EditionsCalendrier>({});
+  // Corrections manuelles des heures par jour (vue calendrier) — n'affectent jamais le vrai
+  // planning, uniquement cet export ; partagées entre admins comme le reste (cf. useEtatPartage).
+  const objet = <V,>(brut: unknown): V => (brut && typeof brut === 'object' && !Array.isArray(brut) ? (brut as V) : ({} as V));
 
-  useEffect(() => {
-    try {
-      const sauvegarde = localStorage.getItem(cleStockageCalendrier(moisIso));
-      setEditionsCalendrier(sauvegarde ? (JSON.parse(sauvegarde) as EditionsCalendrier) : {});
-    } catch {
-      setEditionsCalendrier({});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moisIso]);
+  const [editionsCalendrier, modifierEditionsCalendrier] = useEtatPartage<EditionsCalendrier>({
+    moisIso,
+    cle: 'calendrier',
+    initialServeur: etatsPartages.calendrier,
+    distant: etatsDistants.calendrier,
+    defaut: () => ({}),
+    normaliser: objet,
+    cleLocale: `export-comptable:calendrier:${moisIso}`,
+  });
 
   const modifierHeureCalendrier = (profileId: string, dateIso: string, valeur: number) => {
-    setEditionsCalendrier((prev) => {
-      const suivant = { ...prev, [profileId]: { ...prev[profileId], [dateIso]: valeur } };
-      try {
-        localStorage.setItem(cleStockageCalendrier(moisIso), JSON.stringify(suivant));
-      } catch {
-        /* navigation privée / quota dépassé — la correction reste au moins visible en mémoire. */
-      }
-      return suivant;
-    });
+    modifierEditionsCalendrier((prev) => ({ ...prev, [profileId]: { ...prev[profileId], [dateIso]: valeur } }));
   };
 
-  const cleStockageValides = (mois: string) => `export-comptable:valides:${mois}`;
-  const [valides, setValides] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    try {
-      const sauvegarde = localStorage.getItem(cleStockageValides(moisIso));
-      setValides(sauvegarde ? (JSON.parse(sauvegarde) as Record<string, boolean>) : {});
-    } catch {
-      setValides({});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moisIso]);
+  const [valides, modifierValides] = useEtatPartage<Record<string, boolean>>({
+    moisIso,
+    cle: 'valides',
+    initialServeur: etatsPartages.valides,
+    distant: etatsDistants.valides,
+    defaut: () => ({}),
+    normaliser: objet,
+    cleLocale: `export-comptable:valides:${moisIso}`,
+  });
 
   const basculerValidation = (profileId: string, valeur: boolean) => {
-    setValides((prev) => {
+    modifierValides((prev) => {
       const suivant = { ...prev };
       if (valeur) suivant[profileId] = true;
       else delete suivant[profileId];
-      try {
-        localStorage.setItem(cleStockageValides(moisIso), JSON.stringify(suivant));
-      } catch {
-        /* navigation privée / quota dépassé */
-      }
       return suivant;
     });
   };
 
-  const cleStockageAbsences = (mois: string) => `export-comptable:absences-cours:${mois}`;
-  const [absencesCours, setAbsencesCours] = useState<AbsencesCours>({});
-
-  useEffect(() => {
-    try {
-      const sauvegarde = localStorage.getItem(cleStockageAbsences(moisIso));
-      setAbsencesCours(sauvegarde ? (JSON.parse(sauvegarde) as AbsencesCours) : {});
-    } catch {
-      setAbsencesCours({});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moisIso]);
+  const [absencesCours, modifierAbsences] = useEtatPartage<AbsencesCours>({
+    moisIso,
+    cle: 'absences',
+    initialServeur: etatsPartages.absences,
+    distant: etatsDistants.absences,
+    defaut: () => ({}),
+    normaliser: objet,
+    cleLocale: `export-comptable:absences-cours:${moisIso}`,
+  });
 
   const modifierAbsenceCours = (profileId: string, dateIso: string, valeur: number) => {
-    setAbsencesCours((prev) => {
+    modifierAbsences((prev) => {
       const duProfil = { ...prev[profileId] };
       if (valeur > 0) duProfil[dateIso] = valeur;
       else delete duProfil[dateIso];
-      const suivant = { ...prev, [profileId]: duProfil };
-      try {
-        localStorage.setItem(cleStockageAbsences(moisIso), JSON.stringify(suivant));
-      } catch {
-        /* idem ci-dessus */
-      }
-      return suivant;
+      return { ...prev, [profileId]: duProfil };
     });
   };
 
   const reinitialiserEditionsCalendrier = (profileId: string) => {
-    setEditionsCalendrier((prev) => {
+    modifierEditionsCalendrier((prev) => {
       const suivant = { ...prev };
       delete suivant[profileId];
-      try {
-        localStorage.setItem(cleStockageCalendrier(moisIso), JSON.stringify(suivant));
-      } catch {
-        /* idem ci-dessus */
-      }
       return suivant;
     });
   };
 
-  // Toujours en local (jamais en base, cf. page.tsx — un export ponctuel, pas une nouvelle source
-  // de vérité), mais persisté dans localStorage par mois (cf. retour utilisateur du 2026-08-28 :
-  // "ça a tout bougé ce que j'avais fait" — sans ça, tout édit ou ligne ajoutée à la main
-  // disparaissait au moindre rechargement/changement de mois puisque l'état ne survivait qu'en
-  // mémoire React). Une fois sauvegardé pour un mois, ce mois ne se recalcule plus tout seul tant
-  // que quelqu'un ne clique pas explicitement sur "Recalculer" — sinon un edit manuel pourrait être
-  // silencieusement écrasé par un recalcul automatique.
-  const cleStockage = (mois: string) => `export-comptable:${mois}`;
-
+  // Résumé mensuel : une fois enregistré pour un mois, il ne se recalcule plus tout seul tant que
+  // personne ne clique sur « Recalculer » (sinon un edit manuel pourrait être écrasé).
   interface Etat {
     lignes: Ligne[];
     notes: string;
   }
-  const etatInitial: Etat = { lignes: lignesCalculees, notes: '' };
 
-  const [etat, setEtat] = useState<Etat>(etatInitial);
+  const normaliserResume = (brut: unknown): Etat => {
+    const defaut: Etat = { lignes: lignesCalculees, notes: '' };
+    if (!brut) return defaut;
+    // Ancien format (avant l'ajout des notes) : un tableau de lignes brut.
+    const etatSauve = Array.isArray(brut) ? { lignes: brut as Ligne[], notes: '' } : (brut as Etat);
+    if (!Array.isArray(etatSauve.lignes)) return defaut;
+    // Export sauvegardé avant l'ajout de l'absence maladie : on complète ces deux champs depuis le
+    // calcul, sans toucher aux autres modifications manuelles.
+    return {
+      notes: etatSauve.notes ?? '',
+      lignes: etatSauve.lignes.map((l) => {
+        if (l.nbJoursMaladie !== undefined) return l;
+        const calculee = lignesCalculees.find((c) => c.id === l.id);
+        return { ...l, nbJoursMaladie: calculee?.nbJoursMaladie ?? 0, datesJoursMaladie: calculee?.datesJoursMaladie ?? '' };
+      }),
+    };
+  };
+
+  const [etat, modifierEtat] = useEtatPartage<Etat>({
+    moisIso,
+    cle: 'resume',
+    initialServeur: etatsPartages.resume,
+    distant: etatsDistants.resume,
+    defaut: () => ({ lignes: lignesCalculees, notes: '' }),
+    normaliser: normaliserResume,
+    cleLocale: `export-comptable:${moisIso}`,
+  });
   const { lignes, notes } = etat;
   const [moisAffiche, setMoisAffiche] = useState(moisIso);
   const [confirmerRecalcul, setConfirmerRecalcul] = useState(false);
-
-  const chargerDepuisStockage = (mois: string, defaut: Etat): Etat => {
-    try {
-      const sauvegarde = localStorage.getItem(cleStockage(mois));
-      if (!sauvegarde) return defaut;
-      const parse: unknown = JSON.parse(sauvegarde);
-      // Ancien format (avant l'ajout des notes) : un tableau de lignes brut plutôt que { lignes,
-      // notes } — migration silencieuse à la lecture, pas de perte des éditions déjà sauvegardées.
-      const etatSauve = Array.isArray(parse) ? { lignes: parse as Ligne[], notes: '' } : (parse as Etat);
-      // Export sauvegardé avant l'ajout de l'absence maladie : on complète ces deux champs depuis le
-      // calcul, sans toucher aux autres modifications manuelles.
-      return {
-        ...etatSauve,
-        lignes: etatSauve.lignes.map((l) => {
-          if (l.nbJoursMaladie !== undefined) return l;
-          const calculee = defaut.lignes.find((c) => c.id === l.id);
-          return { ...l, nbJoursMaladie: calculee?.nbJoursMaladie ?? 0, datesJoursMaladie: calculee?.datesJoursMaladie ?? '' };
-        }),
-      };
-    } catch {
-      return defaut;
-    }
-  };
-
-  // Recharge depuis localStorage (ou calcule à défaut) à chaque changement de mois — y compris au
-  // tout premier rendu client, cf. useEffect ci-dessous qui gère spécifiquement ce cas initial pour
-  // éviter un mismatch d'hydratation SSR/client.
   if (moisAffiche !== moisIso) {
     setMoisAffiche(moisIso);
-    setEtat(chargerDepuisStockage(moisIso, { lignes: lignesCalculees, notes: '' }));
     setConfirmerRecalcul(false);
   }
 
-  // Premier rendu client (hydratation) : le state initial était forcément lignesCalculees (rendu
-  // serveur identique requis) — on relit localStorage juste après, une seule fois.
-  useEffect(() => {
-    setEtat((actuel) => chargerDepuisStockage(moisIso, actuel));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const sauvegarder = (nouvelEtat: Etat) => {
-    setEtat(nouvelEtat);
-    try {
-      localStorage.setItem(cleStockage(moisIso), JSON.stringify(nouvelEtat));
-    } catch {
-      /* navigation privée / quota dépassé — l'édition reste au moins visible en mémoire. */
-    }
-  };
+  const sauvegarder = (nouvelEtat: Etat) => modifierEtat(() => nouvelEtat);
 
   const modifier = (id: string, patch: Partial<Ligne>) => {
     sauvegarder({ ...etat, lignes: lignes.map((l) => (l.id === id ? { ...l, ...patch } : l)) });

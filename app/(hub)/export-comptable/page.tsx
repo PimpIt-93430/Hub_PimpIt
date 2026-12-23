@@ -3,6 +3,7 @@ import { exigerAdmin } from '@/lib/roles';
 import { dateEnISO } from '../planning/dateUtils';
 import { fenetreSemainesDuMois } from './calcul';
 import { ExportComptableClient } from './ExportComptableClient';
+import { lireEtatsExport } from './actions';
 
 /** Export mensuel pour la compta (cf. discussion 2026-08-28) : par personne, les jours de congé
  * pris, les heures du dimanche (sauf "ne pas compter les heures du dimanche"), les heures école et
@@ -48,13 +49,14 @@ export default async function ExportComptablePage({
         .gte('date_fin', debutFenetre),
       supabase.from('jours_ecole_alternant').select('profile_id, date').gte('date', debutFenetre).lte('date', finFenetre),
     ]);
+  const etatsPartages = await lireEtatsExport(debutIso);
 
   return (
     <div>
       <h1 className="mb-1 text-2xl font-bold text-slate-900">Export comptable</h1>
       <p className="mb-6 text-sm text-slate-400">
-        Heures et jours de congé du mois, par personne — modifiable avant export. Pas enregistré en base, mais
-        conservé dans ce navigateur.
+        Heures et jours de congé du mois, par personne — modifiable avant export. Les modifications sont
+        partagées entre tous les admins.
       </p>
 
       <ExportComptableClient
@@ -64,6 +66,7 @@ export default async function ExportComptablePage({
         shifts={shifts ?? []}
         conges={conges ?? []}
         joursEcole={joursEcole ?? []}
+        etatsPartages={etatsPartages}
       />
     </div>
   );
