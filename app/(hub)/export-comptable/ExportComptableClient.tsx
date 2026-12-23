@@ -385,7 +385,13 @@ function CarteCalendrierEmploye({
   moisIso,
   absences,
   onModifierAbsence,
+  valide,
+  onBasculerValidation,
 }: {
+  /** Calendrier validé (demande du 2026-12-23) : carte en vert, plus de saisie tant qu'on ne
+   * dévalide pas. Conservé dans ce navigateur, par mois, comme le reste de l'export. */
+  valide: boolean;
+  onBasculerValidation?: (valeur: boolean) => void;
   moisIso: string;
   absences: AbsencesCours;
   onModifierAbsence: (dateIso: string, valeur: number) => void;
@@ -406,10 +412,23 @@ function CarteCalendrierEmploye({
     .flatMap((s) => s.jours)
     .reduce((t, j) => t + (!j.horsMois ? ecoleNetteJour(profil.id, j, absences) : 0), 0);
   return (
-    <div className="mb-6 overflow-hidden rounded-[16px] border border-slate-200 bg-white shadow-sm print:break-inside-avoid print:rounded-none print:border-0 print:shadow-none">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3 print:bg-transparent">
+    <div
+      className={`mb-6 overflow-hidden rounded-[16px] border shadow-sm print:break-inside-avoid print:rounded-none print:border-0 print:shadow-none ${
+        valide ? 'border-emerald-400 bg-emerald-50/60 ring-1 ring-emerald-300' : 'border-slate-200 bg-white'
+      }`}
+    >
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 print:bg-transparent ${
+          valide ? 'border-emerald-200 bg-emerald-100' : 'border-slate-100 bg-slate-50'
+        }`}
+      >
         <div>
           <span className="text-sm font-bold text-slate-900">{profil.nom_complet || profil.email}</span>
+          {valide && (
+            <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              ✓ Validé
+            </span>
+          )}
           <span className="ml-2 text-xs text-slate-400">{LIBELLE_TYPE[profil.type_contrat]}</span>
         </div>
         <div className="flex items-center gap-3 print:hidden">
@@ -417,13 +436,13 @@ function CarteCalendrierEmploye({
             <input
               type="checkbox"
               checked={exclureDimanche}
-              disabled={enCoursBascule}
+              disabled={enCoursBascule || valide}
               onChange={(e) => onBasculerExclusion(e.target.checked)}
               className="h-3.5 w-3.5 rounded border-slate-300"
             />
             Ne pas compter les dimanches
           </label>
-          {aDesCorrections && (
+          {aDesCorrections && !valide && (
             <button
               type="button"
               onClick={onReinitialiserEditions}
@@ -461,7 +480,7 @@ function CarteCalendrierEmploye({
                   key={j.date}
                   jour={j}
                   profileId={profil.id}
-                  editable={editable}
+                  editable={editable && !valide}
                   editions={editions}
                   onModifierHeure={onModifierHeure}
                   absenceCours={absences[profil.id]?.[j.date] ?? 0}
@@ -488,6 +507,27 @@ function CarteCalendrierEmploye({
         <div className="border-t border-slate-100 px-4 py-2 text-[11px] font-semibold text-orange-600">
           Absences injustifiées aux cours : {formatDureeHeures(totalAbsencesCoursMois(profil.id, moisIso, absences))} —{' '}
           {datesAbsencesCoursMois(profil.id, moisIso, absences)} (déjà déduites des heures d&apos;école et du total).
+        </div>
+      )}
+      {onBasculerValidation && (
+        <div className="flex justify-end border-t border-slate-100 px-4 py-2.5 print:hidden">
+          {valide ? (
+            <button
+              type="button"
+              onClick={() => onBasculerValidation(false)}
+              className="rounded-[10px] border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+            >
+              Dévalider
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onBasculerValidation(true)}
+              className="rounded-[10px] bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-500"
+            >
+              ✓ Valider
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -589,6 +629,33 @@ export function ExportComptableClient({
         localStorage.setItem(cleStockageCalendrier(moisIso), JSON.stringify(suivant));
       } catch {
         /* navigation privée / quota dépassé — la correction reste au moins visible en mémoire. */
+      }
+      return suivant;
+    });
+  };
+
+  const cleStockageValides = (mois: string) => `export-comptable:valides:${mois}`;
+  const [valides, setValides] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    try {
+      const sauvegarde = localStorage.getItem(cleStockageValides(moisIso));
+      setValides(sauvegarde ? (JSON.parse(sauvegarde) as Record<string, boolean>) : {});
+    } catch {
+      setValides({});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moisIso]);
+
+  const basculerValidation = (profileId: string, valeur: boolean) => {
+    setValides((prev) => {
+      const suivant = { ...prev };
+      if (valeur) suivant[profileId] = true;
+      else delete suivant[profileId];
+      try {
+        localStorage.setItem(cleStockageValides(moisIso), JSON.stringify(suivant));
+      } catch {
+        /* navigation privée / quota dépassé */
       }
       return suivant;
     });
@@ -826,6 +893,7 @@ export function ExportComptableClient({
                   moisIso={moisIso}
                   absences={absencesCours}
                   onModifierAbsence={() => {}}
+                  valide={valides[p.id] ?? false}
                 />
               </div>
             ))}
@@ -1104,6 +1172,8 @@ export function ExportComptableClient({
                   onReinitialiserEditions={() => reinitialiserEditionsCalendrier(p.id)}
                   moisIso={moisIso}
                   absences={absencesCours}
+                  valide={valides[p.id] ?? false}
+                  onBasculerValidation={(valeur) => basculerValidation(p.id, valeur)}
                   onModifierAbsence={(dateIso, valeur) => {
                     const jour = (semainesParProfil.get(p.id) ?? []).flatMap((s) => s.jours).find((j) => j.date === dateIso);
                     const ecoleJour = jour?.heuresEcole ?? 0;
