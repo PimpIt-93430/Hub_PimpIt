@@ -187,7 +187,16 @@ export function calculerSemainesProfil(params: {
       }
     }
 
-    const heuresEcoleParJour = datesSemaine.map((date) => (datesEcole.has(date) ? HEURES_ECOLE_PAR_JOUR : 0));
+    // Jour de maladie = pas de cours non plus : 0 h d'école (demande du 2026-12-23, Aliya malade
+    // les 3 et 4/12 alors que c'étaient des jours d'école).
+    const maladieParJour = datesSemaine.map((date) =>
+      conges.some(
+        (c) => c.profile_id === profileId && estAbsenceMaladie(c) && c.statut !== 'refusee' && date >= c.date_debut && date <= c.date_fin,
+      ),
+    );
+    const heuresEcoleParJour = datesSemaine.map((date, i) =>
+      datesEcole.has(date) && !maladieParJour[i] ? HEURES_ECOLE_PAR_JOUR : 0,
+    );
     const totalHeuresAffichees =
       heuresAffichees.reduce((a, b) => a + b, 0) + heuresEcoleParJour.reduce((a, b) => a + b, 0);
 
@@ -204,9 +213,7 @@ export function calculerSemainesProfil(params: {
           !estAbsenceMaladie(c) &&
           (c.type !== 'conge' || c.statut === 'validee'),
       ),
-      estMaladie: conges.some(
-        (c) => c.profile_id === profileId && estAbsenceMaladie(c) && c.statut !== 'refusee' && date >= c.date_debut && date <= c.date_fin,
-      ),
+      estMaladie: maladieParJour[i],
       heuresReelles: Math.round(heuresParJour[i] * 100) / 100,
       heuresAffichees: Math.round(heuresAffichees[i] * 100) / 100,
       heuresEcole: heuresEcoleParJour[i],
@@ -246,8 +253,8 @@ export function totalHeuresDimancheMoisProfil(semaines: SemaineCalendrier[]): nu
 }
 
 export function totalHeuresEcoleMoisProfil(semaines: SemaineCalendrier[]): number {
-  const joursEcoleDansLeMois = semaines.flatMap((s) => s.jours).filter((j) => !j.horsMois && j.estEcole);
-  return joursEcoleDansLeMois.length * HEURES_ECOLE_PAR_JOUR;
+  // Somme des heures d'école réelles (0 un jour de maladie, cf. calculerSemainesProfil).
+  return semaines.flatMap((s) => s.jours).reduce((t, j) => t + (!j.horsMois ? j.heuresEcole : 0), 0);
 }
 
 /** Nombre de jours de congé "posés" (validés) dans le mois, décompte légal jours ouvrables

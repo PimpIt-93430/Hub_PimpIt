@@ -56,21 +56,42 @@ function heuresJourResolues(profileId: string, jour: JourCalendrier, editions: E
   return correction ?? jour.heuresAffichees;
 }
 
+/** Heures d'école d'un jour, moins l'absence aux cours saisie (jamais sous 0) — demande du
+ * 2026-12-23 : « il faut que ça mette école 7 h moins les absences dans le jour et le total de la
+ * semaine change aussi ». */
+function ecoleNetteJour(profileId: string, jour: JourCalendrier, absences: AbsencesCours): number {
+  const absence = absences[profileId]?.[jour.date] ?? 0;
+  return Math.max(0, jour.heuresEcole - absence);
+}
+
 /** Total d'une semaine affichée : heures travaillées (corrigées si édité) + heures d'école (cf.
  * retour utilisateur : "dans le total semaine faut compter les heures de cours avec"). */
-function totalSemaineResolu(profileId: string, semaine: SemaineCalendrier, editions: EditionsCalendrier): number {
-  const total = semaine.jours.reduce((t, j) => t + heuresJourResolues(profileId, j, editions) + j.heuresEcole, 0);
+function totalSemaineResolu(
+  profileId: string,
+  semaine: SemaineCalendrier,
+  editions: EditionsCalendrier,
+  absences: AbsencesCours,
+): number {
+  const total = semaine.jours.reduce(
+    (t, j) => t + heuresJourResolues(profileId, j, editions) + ecoleNetteJour(profileId, j, absences),
+    0,
+  );
   return Math.round(total * 100) / 100;
 }
 
 /** Total du mois affiché (jours du mois strict uniquement, cf. calcul.ts) — corrections + école
  * incluses, cohérent avec totalSemaineResolu ci-dessus. */
-function totalMoisResolu(profileId: string, semaines: SemaineCalendrier[], editions: EditionsCalendrier): number {
+function totalMoisResolu(
+  profileId: string,
+  semaines: SemaineCalendrier[],
+  editions: EditionsCalendrier,
+  absences: AbsencesCours,
+): number {
   let total = 0;
   for (const s of semaines) {
     for (const j of s.jours) {
       if (j.horsMois) continue;
-      total += heuresJourResolues(profileId, j, editions) + j.heuresEcole;
+      total += heuresJourResolues(profileId, j, editions) + ecoleNetteJour(profileId, j, absences);
     }
   }
   return Math.round(total * 100) / 100;
@@ -265,6 +286,7 @@ function CelluleJour({
   const d = new Date(`${jour.date}T00:00:00`);
   const heures = heuresJourResolues(profileId, jour, editions);
   const [saisieAbsence, setSaisieAbsence] = useState(false);
+  const ecoleNette = Math.max(0, jour.heuresEcole - absenceCours);
   return (
     <td
       className={`border-b border-slate-200 px-2 py-1.5 align-top ${jour.horsMois ? 'text-slate-300' : ''} ${
@@ -282,8 +304,8 @@ function CelluleJour({
           "faut que l'école 7h soit à la place du trait pas en dessous"). Si la personne a quand
           même une heure travaillée ce jour-là (école ET travail le même jour), on garde les deux
           affichés : l'heure au-dessus, "École" en étiquette dessous, comme avant. */}
-      {jour.estEcole && heures <= 0 ? (
-        <div className="text-sm font-bold text-cyan-600">École {formatDureeHeures(jour.heuresEcole)}</div>
+      {jour.estEcole && jour.heuresEcole > 0 && heures <= 0 ? (
+        <div className="text-sm font-bold text-cyan-600">École {formatDureeHeures(ecoleNette)}</div>
       ) : editable && !jour.horsMois ? (
         <input
           type="number"
@@ -296,7 +318,7 @@ function CelluleJour({
         <div className="text-sm font-bold">{heures > 0 ? formatDureeHeures(heures) : '—'}</div>
       )}
       <div className="mt-1 flex flex-col gap-0.5 text-[9px] font-semibold leading-tight">
-        {jour.estEcole && heures > 0 && <span className="text-cyan-600">École {formatDureeHeures(jour.heuresEcole)}</span>}
+        {jour.estEcole && heures > 0 && <span className="text-cyan-600">École {formatDureeHeures(ecoleNette)}</span>}
         {jour.estConge && <span className="text-red-500">Congé</span>}
         {jour.estMaladie && <span className="text-purple-600">Maladie</span>}
         {jour.estDimanche && jour.heuresReelles > 0 && <span className="text-amber-600">Dimanche</span>}
@@ -344,7 +366,7 @@ function LegendeCalendrier() {
       <span className="text-cyan-600">École — jour d&apos;école (compté dans le total semaine)</span>
       <span className="text-red-500">Congé — congé posé</span>
       <span className="text-purple-600">Maladie — absence maladie</span>
-      <span className="text-orange-600">Absence cours — heures d&apos;absence injustifiée aux cours (hors total)</span>
+      <span className="text-orange-600">Absence cours — heures d&apos;absence injustifiée, retirées de l&apos;école du jour</span>
     </div>
   );
 }
@@ -378,8 +400,11 @@ function CarteCalendrierEmploye({
   onModifierHeure: (dateIso: string, valeur: number) => void;
   onReinitialiserEditions: () => void;
 }) {
-  const totalMois = totalMoisResolu(profil.id, semaines, editions);
+  const totalMois = totalMoisResolu(profil.id, semaines, editions, absences);
   const aDesCorrections = Object.keys(editions[profil.id] ?? {}).length > 0;
+  const ecoleMoisNette = semaines
+    .flatMap((s) => s.jours)
+    .reduce((t, j) => t + (!j.horsMois ? ecoleNetteJour(profil.id, j, absences) : 0), 0);
   return (
     <div className="mb-6 overflow-hidden rounded-[16px] border border-slate-200 bg-white shadow-sm print:break-inside-avoid print:rounded-none print:border-0 print:shadow-none">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3 print:bg-transparent">
@@ -444,7 +469,7 @@ function CarteCalendrierEmploye({
                 />
               ))}
               <td className="border-b border-slate-200 px-2 py-1.5 align-top">
-                <div className="text-xs font-bold text-indigo-700">{formatDureeHeures(totalSemaineResolu(profil.id, s, editions))}</div>
+                <div className="text-xs font-bold text-indigo-700">{formatDureeHeures(totalSemaineResolu(profil.id, s, editions, absences))}</div>
                 {s.alerteRedistributionImpossible && (
                   <div className="mt-0.5 text-[9px] font-semibold text-amber-600">⚠ dimanche seul, à vérifier</div>
                 )}
@@ -456,14 +481,13 @@ function CarteCalendrierEmploye({
 
       {heuresEcoleMois > 0 && (
         <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">
-          Dont {formatDureeHeures(heuresEcoleMois)} d&apos;école ce mois ({heuresEcoleMois / HEURES_ECOLE_PAR_JOUR} jour
-          {heuresEcoleMois / HEURES_ECOLE_PAR_JOUR > 1 ? 's' : ''}) — déjà comptée dans le total.
+          Dont {formatDureeHeures(ecoleMoisNette)} d&apos;école ce mois — déjà comptée dans le total.
         </div>
       )}
       {totalAbsencesCoursMois(profil.id, moisIso, absences) > 0 && (
         <div className="border-t border-slate-100 px-4 py-2 text-[11px] font-semibold text-orange-600">
           Absences injustifiées aux cours : {formatDureeHeures(totalAbsencesCoursMois(profil.id, moisIso, absences))} —{' '}
-          {datesAbsencesCoursMois(profil.id, moisIso, absences)} (non déduites du total).
+          {datesAbsencesCoursMois(profil.id, moisIso, absences)} (déjà déduites des heures d&apos;école et du total).
         </div>
       )}
     </div>
@@ -1080,7 +1104,17 @@ export function ExportComptableClient({
                   onReinitialiserEditions={() => reinitialiserEditionsCalendrier(p.id)}
                   moisIso={moisIso}
                   absences={absencesCours}
-                  onModifierAbsence={(dateIso, valeur) => modifierAbsenceCours(p.id, dateIso, valeur)}
+                  onModifierAbsence={(dateIso, valeur) => {
+                    const jour = (semainesParProfil.get(p.id) ?? []).flatMap((s) => s.jours).find((j) => j.date === dateIso);
+                    const ecoleJour = jour?.heuresEcole ?? 0;
+                    const avant = Math.min(ecoleJour, absencesCours[p.id]?.[dateIso] ?? 0);
+                    const apres = Math.min(ecoleJour, Math.max(0, valeur));
+                    const ligne = lignes.find((l) => l.id === p.id);
+                    if (ligne && apres !== avant) {
+                      modifier(p.id, { heuresEcole: Math.max(0, Math.round((ligne.heuresEcole - (apres - avant)) * 100) / 100) });
+                    }
+                    modifierAbsenceCours(p.id, dateIso, valeur);
+                  }}
                 />
               ))}
             {profils.filter((p) => p.role !== 'admin' && !forfait35h.has(p.id)).length === 0 && (
